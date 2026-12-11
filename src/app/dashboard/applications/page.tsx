@@ -15,8 +15,8 @@ function RedirectInner() {
   useEffect(() => {
     const qs = searchParams?.toString();
     const dest = qs
-      ? `/dashboard/career-documents?tab=testimonials&${qs}`
-      : '/dashboard/career-documents?tab=testimonials';
+      ? `/dashboard/career-documents?tab=request&${qs}`
+      : '/dashboard/career-documents?tab=request';
     router.replace(dest);
   }, [router, searchParams]);
 

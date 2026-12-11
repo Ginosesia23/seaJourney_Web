@@ -39,6 +39,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
+import { CrewRecordDocumentsPanel } from '@/components/dashboard/crew-record-documents-panel';
+import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import type { UserProfile, Testimonial, VesselGeneratedTestimonial } from '@/lib/types';
 import {
@@ -199,11 +201,14 @@ export type VesselDocumentsArchiveProps = {
   embedded?: boolean;
   /** Force personal (crew) archive mode even if role is vessel */
   forcePersonal?: boolean;
+  /** Optional starting type filter (e.g. proof when deep-linked) */
+  initialTypeFilter?: TypeFilter;
 };
 
 export function VesselDocumentsArchive({
   embedded = false,
   forcePersonal = false,
+  initialTypeFilter = 'all',
 }: VesselDocumentsArchiveProps = {}) {
   const { user } = useUser();
   const { supabase, session } = useSupabase();
@@ -224,11 +229,16 @@ export function VesselDocumentsArchive({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>(initialTypeFilter);
   const [crewFilter, setCrewFilter] = useState<string>('all');
   const [sortKey, setSortKey] = useState<SortKey>('newest');
   const [groupByCrew, setGroupByCrew] = useState(false);
   const [recentOnly, setRecentOnly] = useState(false);
+  const [uploadCrewId, setUploadCrewId] = useState<string>('');
+
+  useEffect(() => {
+    setTypeFilter(initialTypeFilter);
+  }, [initialTypeFilter]);
 
   const { data: userProfileRaw, isLoading: profileLoading } = useDoc<UserProfile>('users', user?.id);
 
@@ -398,6 +408,15 @@ export function VesselDocumentsArchive({
         if (x.crew_user_id) crewIdSet.add(x.crew_user_id);
       });
       uploaded.forEach((x) => crewIdSet.add(x.crewUserId));
+      if (isVesselArchiveViewer && vesselFilterId) {
+        const { data: assignmentRows } = await supabase
+          .from('vessel_assignments')
+          .select('user_id')
+          .eq('vessel_id', vesselFilterId);
+        for (const a of assignmentRows || []) {
+          if (a.user_id) crewIdSet.add(a.user_id as string);
+        }
+      }
       if (crewIdSet.size > 0 && isVesselArchiveViewer) {
         const { data: crewRows, error: crewErr } = await supabase
           .from('users')
@@ -421,7 +440,9 @@ export function VesselDocumentsArchive({
       const vesselIdSet = new Set<string>();
       vg.forEach((x) => vesselIdSet.add(x.vessel_id));
       pos.forEach((x) => vesselIdSet.add(x.vessel_id));
-      uploaded.forEach((x) => vesselIdSet.add(x.vesselId));
+      uploaded.forEach((x) => {
+        if (x.vesselId) vesselIdSet.add(x.vesselId);
+      });
       approved.forEach((a) => {
         const vid = meta[a.testimonial_id]?.vessel_id;
         if (vid) vesselIdSet.add(vid);
@@ -545,7 +566,11 @@ export function VesselDocumentsArchive({
           ? displayNameFromProfile(crewProfiles[row.crewUserId]!)
           : undefined,
         crewUserId: row.crewUserId,
-        vesselName: vesselNames[row.vesselId] || row.vesselName || '—',
+        vesselName:
+          (row.vesselId ? vesselNames[row.vesselId] : null) ||
+          row.vesselName ||
+          row.externalVesselName ||
+          '—',
         startDate: start,
         endDate: end,
         totalDays: row.totalDays ?? undefined,
@@ -1248,7 +1273,7 @@ export function VesselDocumentsArchive({
             </h1>
             <p className="max-w-2xl text-sm text-muted-foreground">
               {isVesselArchiveViewer
-                ? 'Search, filter, and download every sea-service document created for crew on this vessel.'
+                ? 'Search, filter, and download every sea-service document for this vessel — including digital copies of papers from before SeaJourney.'
                 : 'Sea service documents vessels have created for you — including SJ- and POS- verification codes.'}
             </p>
           </div>
@@ -1283,8 +1308,8 @@ export function VesselDocumentsArchive({
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
-            Documents vessels issued for you — search, filter, and download with
-            SJ-/POS- codes.
+            Search and filter your papers — including SJ- and POS- verification
+            codes where available.
           </p>
           <Button
             type="button"
@@ -1301,6 +1326,71 @@ export function VesselDocumentsArchive({
           </Button>
         </div>
       )}
+
+      {isVesselArchiveViewer && activeVesselId ? (
+        <div className="overflow-hidden rounded-md border border-border bg-background">
+          <div className="border-b border-border bg-muted/40 px-4 py-2.5">
+            <p className="text-xs font-medium text-foreground">
+              Upload existing document
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Attach a digital copy of a pre-approved testimonial or other paper
+              from before SeaJourney to a crew member&apos;s record.
+            </p>
+          </div>
+          <div className="space-y-3 px-4 py-4">
+            <div className="max-w-sm space-y-1.5">
+              <Label className="text-xs">Crew member</Label>
+              <Select
+                value={uploadCrewId || undefined}
+                onValueChange={setUploadCrewId}
+              >
+                <SelectTrigger className="h-8 text-xs">
+                  <SelectValue placeholder="Select crew…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.values(crewProfiles)
+                    .sort((a, b) =>
+                      `${a.firstName || ''} ${a.lastName || ''}`.localeCompare(
+                        `${b.firstName || ''} ${b.lastName || ''}`,
+                      ),
+                    )
+                    .map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {[c.firstName, c.lastName].filter(Boolean).join(' ') ||
+                          c.email ||
+                          c.id}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {uploadCrewId ? (
+              <CrewRecordDocumentsPanel
+                key={uploadCrewId}
+                crewUserId={uploadCrewId}
+                crewDisplayName={
+                  crewProfiles[uploadCrewId]
+                    ? [
+                        crewProfiles[uploadCrewId]?.firstName,
+                        crewProfiles[uploadCrewId]?.lastName,
+                      ]
+                        .filter(Boolean)
+                        .join(' ')
+                    : undefined
+                }
+                vesselId={activeVesselId}
+                canManage
+              />
+            ) : (
+              <p className="text-[11px] text-muted-foreground">
+                Choose a crew member to upload files for them. You can also do
+                this from Manage Crew → Documents.
+              </p>
+            )}
+          </div>
+        </div>
+      ) : null}
 
       {/* Stats — kept as top section */}
       <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">

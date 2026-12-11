@@ -3,8 +3,11 @@
  *
  * AIS data belongs to the physical vessel (MMSI/IMO). Entitlement sources:
  *   1. Vessel-manager plan with ais_tracking_enabled
+ *      (keeps polling even when all crew are on leave — the vessel is the
+ *      subscriber)
  *   2. ≥1 Premium+ crew with ais_live_tracking_enabled + active assignment
  *      + onboard/eligible for AIS sea-service
+ *      (crew-funded only: pauses when nobody onboard remains)
  *
  * Multiple sources share ONE adaptive schedule / Datalastic stream.
  */

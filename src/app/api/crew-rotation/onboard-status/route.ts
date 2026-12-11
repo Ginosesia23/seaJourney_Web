@@ -179,6 +179,21 @@ export async function POST(req: NextRequest) {
           onboard,
           leaveEndIso,
         });
+      } else {
+        // Leave logs were skipped, but vessel AIS may still need to pause /
+        // resume when the last (or first) person flips onboard.
+        try {
+          const { refreshVesselAisEntitlement } = await import(
+            '@/lib/ais/vessel-ais-entitlement'
+          );
+          await refreshVesselAisEntitlement(vesselId);
+        } catch (err) {
+          console.warn(
+            '[onboard-status] AIS entitlement refresh failed',
+            vesselId,
+            err,
+          );
+        }
       }
 
       // Always notify on a real status flip — fire-and-forget style.

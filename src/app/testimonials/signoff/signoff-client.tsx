@@ -132,17 +132,19 @@ type VesselStateMeta = {
   icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
 };
 
-const VESSEL_STATES: VesselStateMeta[] = [
-  { value: 'underway', label: 'Underway', color: calendarStateSolid('underway'), icon: Waves },
-  { value: 'at-anchor', label: 'At Anchor', color: calendarStateSolid('at-anchor'), icon: Anchor },
-  { value: 'in-port', label: 'Moored', color: calendarStateSolid('in-port'), icon: Building },
-  { value: 'on-leave', label: 'On Leave', color: calendarStateSolid('on-leave'), icon: Briefcase },
-  { value: 'in-yard', label: 'In Yard', color: calendarStateSolid('in-yard'), icon: Wrench },
+const VESSEL_STATE_DEFS: Array<Omit<VesselStateMeta, 'color'>> = [
+  { value: 'underway', label: 'Underway', icon: Waves },
+  { value: 'at-anchor', label: 'At Anchor', icon: Anchor },
+  { value: 'in-port', label: 'Moored', icon: Building },
+  { value: 'on-leave', label: 'On Leave', icon: Briefcase },
+  { value: 'in-yard', label: 'In Yard', icon: Wrench },
 ];
 
 function getStateMeta(state: string | null | undefined): VesselStateMeta | null {
   if (!state) return null;
-  return VESSEL_STATES.find((s) => s.value === state) || null;
+  const def = VESSEL_STATE_DEFS.find((s) => s.value === state);
+  if (!def) return null;
+  return { ...def, color: calendarStateSolid(def.value) };
 }
 
 /**
@@ -337,7 +339,7 @@ function VesselBreakdownView({
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-2 gap-1.5 text-xs leading-tight sm:grid-cols-3 lg:grid-cols-7">
-            {VESSEL_STATES.map((state) => {
+            {VESSEL_STATE_DEFS.map((state) => {
               const StateIcon = state.icon;
               const count =
                 state.value === 'underway'
@@ -351,7 +353,10 @@ function VesselBreakdownView({
                         : summary.inYard;
               return (
                 <div key={state.value} className="flex items-center gap-1.5 rounded-md bg-muted/50 px-2 py-1.5">
-                  <StateIcon className="h-3 w-3 shrink-0" style={{ color: state.color }} />
+                  <StateIcon
+                    className="h-3 w-3 shrink-0"
+                    style={{ color: calendarStateSolid(state.value) }}
+                  />
                   <div className="min-w-0 flex-1 truncate text-muted-foreground">{state.label}</div>
                   <span className="shrink-0 font-medium tabular-nums">{count}</span>
                 </div>

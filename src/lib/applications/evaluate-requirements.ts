@@ -141,7 +141,7 @@ function hrefForType(type: ApplicationRequirement['requirement_type']): string |
       return '/dashboard/certificates';
     case 'testimonial':
     case 'sea_time_min':
-      return '/dashboard/career-documents?tab=testimonials';
+      return '/dashboard/career-documents?tab=request';
     case 'proof_of_service':
       return '/dashboard/career-documents?tab=proof';
     case 'prior_milestone':
@@ -392,7 +392,7 @@ function evaluateOne(
         current,
         target: min,
         detail: `${current} / ${min} ${label} (${sourceLabel})`,
-        href: source === 'tracked' ? '/dashboard/export' : '/dashboard/career-documents?tab=testimonials',
+        href: source === 'tracked' ? '/dashboard/export' : '/dashboard/career-documents?tab=request',
       };
     }
     case 'manual_checklist': {

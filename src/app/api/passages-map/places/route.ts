@@ -20,6 +20,7 @@ import {
 } from '@/lib/passages-map/nearest-port';
 import {
   MAX_DISCOVER_PER_BATCH,
+  dedupeDiscoveredPlaces,
   isCoveredByMajorCity,
   placeCellKey,
   type DiscoveredPlace,
@@ -109,7 +110,9 @@ async function loadUserPlaces(userId: string): Promise<DiscoveredPlace[]> {
     console.warn('[passages-map/places] load failed', error.message);
     return [];
   }
-  return (data as PlaceRow[] | null)?.map(rowToPlace) ?? [];
+  return dedupeDiscoveredPlaces(
+    (data as PlaceRow[] | null)?.map(rowToPlace) ?? [],
+  );
 }
 
 function shortenLabel(label: string): string {
@@ -126,68 +129,47 @@ async function resolveNewSample(sample: {
   lon: number;
   cellKey: string;
 }): Promise<DiscoveredPlace | null> {
+  // Curated hubs are already labeled on the map (MAJOR_CITIES). Never
+  // emit a second pin at the AIS sample — that put “Palma” offshore and
+  // duplicated names along the coast.
   const close = findNearestPort(sample.lat, sample.lon, {
     maxDistanceNm: CLOSE_MATCH_NM,
   });
-  if (close) {
-    if (isCoveredByMajorCity(sample.lat, sample.lon, close.name)) return null;
-    return {
-      cellKey: sample.cellKey,
-      lat: sample.lat,
-      lon: sample.lon,
-      name: close.name,
-      kind: 'port',
-      portName: close.name,
-    };
-  }
+  if (close) return null;
 
   const geo = await reverseGeocodeStructured(sample.lat, sample.lon);
   if (geo?.inPopulatedArea && geo.label) {
     const name = shortenLabel(geo.label);
-    if (isCoveredByMajorCity(sample.lat, sample.lon, name.split(',')[0]!.trim())) {
-      return null;
-    }
+    const primary = name.split(',')[0]!.trim() || name;
+    if (!primary) return null;
+    if (isCoveredByMajorCity(sample.lat, sample.lon, primary)) return null;
+    // Skip if the geocode string is just a curated hub under another spelling.
+    if (isCoveredByMajorCity(sample.lat, sample.lon, name)) return null;
+
     const near = findNearestPort(sample.lat, sample.lon, {
       maxDistanceNm: NEAR_MATCH_NM,
     });
+    // Still inside a curated hub's wider orbit — let the static label speak.
+    if (near && near.distanceNm <= CLOSE_MATCH_NM) return null;
+
     const portName =
-      near && normalizeLoose(near.name) !== normalizeLoose(name.split(',')[0]!)
+      near && normalizeLoose(near.name) !== normalizeLoose(primary)
         ? near.name
-        : near?.name ?? null;
-    // Prefer showing the curated port when we have one nearby and the
-    // geocode is a generic locality — otherwise keep the town name and
-    // attach port as secondary.
-    const kind: DiscoveredPlaceKind = near && near.distanceNm <= CLOSE_MATCH_NM
-      ? 'port'
-      : 'town';
-    const primary =
-      kind === 'port' && near ? near.name : name.split(',')[0]!.trim() || name;
-    if (isCoveredByMajorCity(sample.lat, sample.lon, primary)) return null;
+        : null;
+
+    // Only persist distinct towns/cities — not another copy of a hub name.
     return {
       cellKey: sample.cellKey,
       lat: sample.lat,
       lon: sample.lon,
       name: primary,
-      kind,
-      portName: portName && portName !== primary ? portName : null,
+      kind: 'city',
+      portName,
     };
   }
 
-  const near = findNearestPort(sample.lat, sample.lon, {
-    maxDistanceNm: NEAR_MATCH_NM,
-  });
-  if (near) {
-    if (isCoveredByMajorCity(sample.lat, sample.lon, near.name)) return null;
-    return {
-      cellKey: sample.cellKey,
-      lat: sample.lat,
-      lon: sample.lon,
-      name: near.name,
-      kind: 'port',
-      portName: near.name,
-    };
-  }
-
+  // No geocode hit and no close curated hub — don't invent labels from
+  // NEAR_MATCH ports (those belong on the static layer only).
   return null;
 }
 

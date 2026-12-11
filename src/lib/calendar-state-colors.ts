@@ -90,12 +90,20 @@ export function setCalendarAppearance(appearance: CalendarAppearance): void {
   currentAppearance = appearance;
 }
 
+/**
+ * Resolve the active swatch table.
+ * - dark style: saturated fills + white text (same in light/dark app theme)
+ * - light style + light app: pale fills + colored text
+ * - light style + dark app: deep tinted fills + bright text
+ */
 export function calendarStatePalette(
   style: CalendarColorStyle = currentStyle,
   appearance: CalendarAppearance = currentAppearance,
 ): Record<DailyStatus, CalendarStateSwatch> {
   if (style === 'dark') return CALENDAR_STATE_COLORS_DARK;
-  return appearance === 'dark' ? CALENDAR_STATE_COLORS_LIGHT_ON_DARK : CALENDAR_STATE_COLORS_LIGHT;
+  return appearance === 'dark'
+    ? CALENDAR_STATE_COLORS_LIGHT_ON_DARK
+    : CALENDAR_STATE_COLORS_LIGHT;
 }
 
 function hexToArgb(hex: string): string {
@@ -163,7 +171,60 @@ export function calendarStateWash(
 /** Corner radius for colored day fills — matches landing / dashboard chrome. */
 export const CALENDAR_DAY_RADIUS_PX = 8;
 
-/** Day cell: fill, number color, rounded corners, optional today inset outline. */
+/**
+ * Pale light-square fills on a light UI need a ring so cells stay readable.
+ */
+export function calendarStateUsesDarkOutline(
+  style: CalendarColorStyle = currentStyle,
+  appearance: CalendarAppearance = currentAppearance,
+): boolean {
+  return style === 'light' && appearance === 'light';
+}
+
+/** Slightly darken a hex color (factor 0.86 ≈ 14% darker). */
+function darkenHex(hex: string, factor = 0.86): string {
+  const raw = hex.replace('#', '');
+  if (raw.length !== 6) return hex;
+  const n = Number.parseInt(raw, 16);
+  if (Number.isNaN(n)) return hex;
+  const r = Math.min(255, Math.round(((n >> 16) & 255) * factor));
+  const g = Math.min(255, Math.round(((n >> 8) & 255) * factor));
+  const b = Math.min(255, Math.round((n & 255) * factor));
+  return `#${[r, g, b].map((c) => c.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+}
+
+/**
+ * Outline color for a day square.
+ * Light squares on light UI: slightly darker version of the state accent.
+ * Otherwise: the designed `today` outline hue.
+ */
+export function calendarStateOutlineColor(
+  state: DailyStatus,
+  style: CalendarColorStyle = currentStyle,
+  appearance: CalendarAppearance = currentAppearance,
+): string {
+  const swatch = calendarStatePalette(style, appearance)[state];
+  if (calendarStateUsesDarkOutline(style, appearance)) {
+    return darkenHex(swatch.accent, 0.86);
+  }
+  return swatch.today;
+}
+
+/** Inset ring for day squares (state-tinted in light+light, thicker when today). */
+export function calendarStateOutlineShadow(
+  state: DailyStatus,
+  opts?: { today?: boolean },
+  style: CalendarColorStyle = currentStyle,
+  appearance: CalendarAppearance = currentAppearance,
+): string | undefined {
+  const needsLightOutline = calendarStateUsesDarkOutline(style, appearance);
+  if (!needsLightOutline && !opts?.today) return undefined;
+  const width = opts?.today ? 2 : 1.5;
+  const color = calendarStateOutlineColor(state, style, appearance);
+  return `inset 0 0 0 ${width}px ${color}`;
+}
+
+/** Day cell: fill, number color, rounded corners, optional today / light-mode outline. */
 export function calendarDayCellStyle(
   state: DailyStatus,
   opts?: { today?: boolean },
@@ -171,11 +232,12 @@ export function calendarDayCellStyle(
   appearance: CalendarAppearance = currentAppearance,
 ): CSSProperties {
   const swatch = calendarStatePalette(style, appearance)[state];
+  const boxShadow = calendarStateOutlineShadow(state, opts, style, appearance);
   return {
     backgroundColor: swatch.fill,
     color: swatch.text,
     borderRadius: CALENDAR_DAY_RADIUS_PX,
-    ...(opts?.today ? { boxShadow: `inset 0 0 0 2px ${swatch.today}` } : {}),
+    ...(boxShadow ? { boxShadow } : {}),
   };
 }
 
@@ -186,10 +248,12 @@ export function calendarStateIconTileStyle(
   appearance: CalendarAppearance = currentAppearance,
 ): CSSProperties {
   const swatch = calendarStatePalette(style, appearance)[state];
+  const boxShadow = calendarStateOutlineShadow(state, undefined, style, appearance);
   return {
     backgroundColor: swatch.fill,
     color: style === 'dark' ? '#FFFFFF' : swatch.text,
     borderRadius: CALENDAR_DAY_RADIUS_PX,
+    ...(boxShadow ? { boxShadow } : {}),
   };
 }
 
@@ -205,4 +269,16 @@ export function calendarStateExcelTextArgb(state: string | null | undefined): st
 
 export function getCalendarStateChartVar(state: DailyStatus): string {
   return CALENDAR_STATE_CHART_VAR[state];
+}
+
+/** Attach live accent colors to status option lists (call during render). */
+export function withCalendarStateColors<T extends { value: DailyStatus | string }>(
+  items: readonly T[],
+  style: CalendarColorStyle = currentStyle,
+  appearance: CalendarAppearance = currentAppearance,
+): Array<T & { color: string }> {
+  return items.map((item) => ({
+    ...item,
+    color: calendarStateSolid(item.value as DailyStatus, style, appearance),
+  }));
 }

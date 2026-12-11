@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { syncOnboardFromCrewDailyState } from '@/lib/crew-rotation/onboard-leave-side-effects';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
-import { format, startOfDay } from 'date-fns';
 
 /**
  * POST /api/crew-rotation/crew-state-sync
@@ -32,13 +31,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Missing vesselId' }, { status: 400 });
     }
 
-    const todayIso = format(startOfDay(new Date()), 'yyyy-MM-dd');
+    const utcToday = new Date().toISOString().slice(0, 10);
+    const dateIso =
+      typeof body.dateIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.dateIso)
+        ? body.dateIso
+        : utcToday;
+
     const { data: log } = await supabaseAdmin
       .from('daily_state_logs')
       .select('state')
       .eq('user_id', user.id)
       .eq('vessel_id', vesselId)
-      .eq('date', todayIso)
+      .eq('date', dateIso)
       .maybeSingle();
 
     if (!log?.state) {
@@ -48,7 +52,7 @@ export async function POST(req: NextRequest) {
     const result = await syncOnboardFromCrewDailyState({
       crewUserId: user.id,
       vesselId,
-      dateIso: todayIso,
+      dateIso,
       state: String(log.state),
     });
 

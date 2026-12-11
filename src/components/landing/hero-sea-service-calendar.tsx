@@ -2,9 +2,11 @@
 
 /**
  * Atmospheric hero backdrop: product-style month calendars with logged
- * sea-service days. Sits low behind the hero so the headline stays clear,
- * while the months still read as SeaJourney’s calendar.
+ * sea-service days, flanked by faint passage / product cards in the same
+ * visual language. Sits low behind the hero so the headline stays clear.
  */
+
+import type { ReactNode } from 'react';
 
 import { CALENDAR_DOW_LABELS } from '@/lib/calendar-chrome';
 
@@ -255,6 +257,194 @@ function MonthPanel({
   );
 }
 
+/** Shared shell for faint product cards beside the calendars. */
+function HeroSideCard({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={className}
+      style={{
+        backgroundColor: 'color-mix(in srgb, var(--wk-card) 55%, transparent)',
+        border: '1px solid color-mix(in srgb, var(--wk-line-strong) 45%, transparent)',
+        borderRadius: 14,
+        backdropFilter: 'blur(6px)',
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function PassageSideCard() {
+  return (
+    <HeroSideCard className="w-full p-3">
+      <p
+        className="text-[10px] font-semibold uppercase tracking-wide"
+        style={{ color: 'var(--wk-text-muted)', opacity: 0.85 }}
+      >
+        Passage
+      </p>
+      <p
+        className="mt-2 text-sm font-semibold leading-snug"
+        style={{ color: 'var(--wk-text)', opacity: 0.88 }}
+      >
+        Genoa → Antibes
+      </p>
+      <p className="mt-1 text-[11px]" style={{ color: 'var(--wk-text-soft)', opacity: 0.9 }}>
+        12–14 Jun · 142 nm
+      </p>
+      <div className="mt-3 flex items-center gap-2">
+        <span
+          className="inline-flex rounded-md px-2 py-0.5 text-[10px] font-semibold"
+          style={{
+            backgroundColor: KIND_STYLE.underway.fill,
+            color: KIND_STYLE.underway.text,
+          }}
+        >
+          Underway
+        </span>
+        <span className="text-[10px]" style={{ color: 'var(--wk-text-muted)' }}>
+          8.4 kn
+        </span>
+      </div>
+      <svg className="mt-3 h-8 w-full" viewBox="0 0 180 32" aria-hidden>
+        <path
+          d="M8 24 C 40 8, 70 28, 100 14 S 150 6, 172 18"
+          fill="none"
+          stroke="var(--wk-accent)"
+          strokeOpacity="0.55"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeDasharray="4 6"
+        />
+        <circle cx="8" cy="24" r="3" fill={KIND_STYLE.port.text} fillOpacity="0.8" />
+        <circle cx="172" cy="18" r="3" fill={KIND_STYLE.underway.text} fillOpacity="0.85" />
+      </svg>
+    </HeroSideCard>
+  );
+}
+
+function SignOffSideCard() {
+  return (
+    <HeroSideCard className="w-full p-3">
+      <p
+        className="text-[10px] font-semibold uppercase tracking-wide"
+        style={{ color: 'var(--wk-text-muted)', opacity: 0.85 }}
+      >
+        Testimonial
+      </p>
+      <p
+        className="mt-2 text-sm font-semibold leading-snug"
+        style={{ color: 'var(--wk-text)', opacity: 0.88 }}
+      >
+        Digital sign-off
+      </p>
+      <p className="mt-1 text-[11px]" style={{ color: 'var(--wk-text-soft)', opacity: 0.9 }}>
+        M/Y Aurora · Deck · 86 days
+      </p>
+      <div className="mt-3 flex items-center gap-2">
+        <span
+          className="inline-flex rounded-md px-2 py-0.5 text-[10px] font-semibold"
+          style={{
+            backgroundColor: KIND_STYLE.port.fill,
+            color: KIND_STYLE.port.text,
+          }}
+        >
+          Approved
+        </span>
+        <span className="text-[10px]" style={{ color: 'var(--wk-text-muted)' }}>
+          Capt. Hale
+        </span>
+      </div>
+      <div
+        className="mt-3 h-8 rounded-lg"
+        style={{
+          background:
+            'linear-gradient(90deg, color-mix(in srgb, var(--wk-accent) 18%, transparent), transparent)',
+          border: '1px dashed color-mix(in srgb, var(--wk-line-strong) 40%, transparent)',
+        }}
+      />
+    </HeroSideCard>
+  );
+}
+
+function WatchSideCard() {
+  return (
+    <HeroSideCard className="w-full p-3">
+      <p
+        className="text-[10px] font-semibold uppercase tracking-wide"
+        style={{ color: 'var(--wk-text-muted)', opacity: 0.85 }}
+      >
+        Nav watch
+      </p>
+      <p
+        className="mt-2 text-sm font-semibold leading-snug"
+        style={{ color: 'var(--wk-text)', opacity: 0.88 }}
+      >
+        Tonight · 0000–0400
+      </p>
+      <p className="mt-1 text-[11px]" style={{ color: 'var(--wk-text-soft)', opacity: 0.9 }}>
+        OOW · Bridge
+      </p>
+      <div className="mt-3 flex gap-1.5">
+        {['00', '01', '02', '03'].map((h) => (
+          <span
+            key={h}
+            className="flex h-7 flex-1 items-center justify-center rounded-md text-[10px] font-semibold"
+            style={{
+              backgroundColor: KIND_STYLE.anchor.fill,
+              color: KIND_STYLE.anchor.text,
+            }}
+          >
+            {h}
+          </span>
+        ))}
+      </div>
+    </HeroSideCard>
+  );
+}
+
+function AisSideCard() {
+  return (
+    <HeroSideCard className="w-full p-3">
+      <p
+        className="text-[10px] font-semibold uppercase tracking-wide"
+        style={{ color: 'var(--wk-text-muted)', opacity: 0.85 }}
+      >
+        Live AIS
+      </p>
+      <p
+        className="mt-2 text-sm font-semibold leading-snug"
+        style={{ color: 'var(--wk-text)', opacity: 0.88 }}
+      >
+        At anchor
+      </p>
+      <p className="mt-1 text-[11px]" style={{ color: 'var(--wk-text-soft)', opacity: 0.9 }}>
+        Cap Ferrat · 0.2 kn
+      </p>
+      <div className="mt-3 flex items-center gap-2">
+        <span
+          className="inline-flex rounded-md px-2 py-0.5 text-[10px] font-semibold"
+          style={{
+            backgroundColor: KIND_STYLE.anchor.fill,
+            color: KIND_STYLE.anchor.text,
+          }}
+        >
+          Synced
+        </span>
+        <span className="text-[10px]" style={{ color: 'var(--wk-text-muted)' }}>
+          2m ago
+        </span>
+      </div>
+    </HeroSideCard>
+  );
+}
+
 export function HeroSeaServiceCalendar() {
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
@@ -266,8 +456,21 @@ export function HeroSeaServiceCalendar() {
           0%, 100% { stroke-opacity: 0.4; }
           50% { stroke-opacity: 0.95; }
         }
+        .wk-hero-side-card {
+          opacity: 0.4;
+          animation: wk-hero-side-float 9s ease-in-out infinite;
+        }
+        .wk-hero-side-card--delay {
+          animation-delay: -4.5s;
+          opacity: 0.32;
+        }
+        @keyframes wk-hero-side-float {
+          0%, 100% { transform: translateY(0); }
+          50% { transform: translateY(-6px); }
+        }
         @media (prefers-reduced-motion: reduce) {
-          .wk-hero-cal-pulse { animation: none; }
+          .wk-hero-cal-pulse,
+          .wk-hero-side-card { animation: none; }
         }
       `}</style>
 
@@ -279,31 +482,54 @@ export function HeroSeaServiceCalendar() {
         }}
       />
 
-      {/* Calendars sit in the lower half — product visual, not a mid-headline collision */}
-      <div className="absolute inset-x-0 bottom-[6%] top-[42%] flex items-end justify-center sm:bottom-[8%] sm:top-[40%]">
-        <svg
-          className="h-full w-[min(150vw,1120px)] opacity-[0.55] sm:opacity-[0.62]"
-          viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-          preserveAspectRatio="xMidYMid meet"
-        >
-          {MONTHS.map((month, i) => (
-            <MonthPanel
-              key={month.label}
-              month={month}
-              offsetX={i * (MONTH_W + MONTH_GAP)}
-              highlightDay={i === 1 ? 26 : undefined}
-            />
-          ))}
-        </svg>
+      {/*
+        One horizontal composition: side cards | calendars | side cards.
+        No absolute overlap — everything stays in its own column.
+      */}
+      <div className="absolute inset-x-0 bottom-[5%] top-[42%] flex items-end justify-center px-3 sm:bottom-[7%] sm:top-[40%] sm:px-6">
+        <div className="flex w-full max-w-[1280px] items-end justify-center gap-4 lg:gap-6 xl:gap-8">
+          <div className="mb-2 hidden w-[168px] shrink-0 flex-col gap-3 xl:mb-4 xl:flex xl:w-[188px]">
+            <div className="wk-hero-side-card">
+              <PassageSideCard />
+            </div>
+            <div className="wk-hero-side-card wk-hero-side-card--delay">
+              <WatchSideCard />
+            </div>
+          </div>
+
+          <svg
+            className="h-auto w-full min-w-0 max-w-[900px] flex-1 opacity-[0.55] sm:opacity-[0.62]"
+            viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+            preserveAspectRatio="xMidYMid meet"
+          >
+            {MONTHS.map((month, i) => (
+              <MonthPanel
+                key={month.label}
+                month={month}
+                offsetX={i * (MONTH_W + MONTH_GAP)}
+                highlightDay={i === 1 ? 26 : undefined}
+              />
+            ))}
+          </svg>
+
+          <div className="mb-2 hidden w-[168px] shrink-0 flex-col gap-3 xl:mb-4 xl:flex xl:w-[188px]">
+            <div className="wk-hero-side-card">
+              <SignOffSideCard />
+            </div>
+            <div className="wk-hero-side-card wk-hero-side-card--delay">
+              <AisSideCard />
+            </div>
+          </div>
+        </div>
       </div>
 
-      {/* Fade calendars under the copy band; keep sides soft */}
+      {/* Fade under copy; softer side fade so flanking cards stay readable */}
       <div
         className="absolute inset-0"
         style={{
           background: [
             'linear-gradient(180deg, var(--wk-bg) 0%, color-mix(in srgb, var(--wk-bg) 92%, transparent) 28%, color-mix(in srgb, var(--wk-bg) 55%, transparent) 48%, transparent 68%)',
-            'linear-gradient(90deg, color-mix(in srgb, var(--wk-bg) 88%, transparent) 0%, transparent 12%, transparent 88%, color-mix(in srgb, var(--wk-bg) 88%, transparent) 100%)',
+            'linear-gradient(90deg, color-mix(in srgb, var(--wk-bg) 72%, transparent) 0%, transparent 10%, transparent 90%, color-mix(in srgb, var(--wk-bg) 72%, transparent) 100%)',
             'linear-gradient(180deg, transparent 70%, color-mix(in srgb, var(--wk-bg) 55%, transparent) 88%, color-mix(in srgb, var(--wk-bg) 85%, transparent) 100%)',
           ].join(','),
         }}

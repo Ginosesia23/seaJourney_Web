@@ -35,7 +35,10 @@ export async function GET(
     const access = await assertCanViewCrewRecordDocument({
       actorUserId: auth.userId,
       crewUserId: row.crew_user_id as string,
-      vesselId: row.vessel_id as string,
+      vesselId:
+        row.vessel_id != null && String(row.vessel_id).trim()
+          ? String(row.vessel_id)
+          : null,
       uploadedByUserId: row.uploaded_by_user_id as string,
     });
     if ('error' in access) return access.error;

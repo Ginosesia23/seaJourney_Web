@@ -332,7 +332,7 @@ function useSeaDateConflicts({
 }: {
   token?: string;
   crewUserId: string;
-  vesselId: string;
+  vesselId: string | null;
   startDate: string;
   endDate: string;
   excludeId?: string | null;
@@ -351,7 +351,8 @@ function useSeaDateConflicts({
     const timer = window.setTimeout(async () => {
       setLoading(true);
       try {
-        const qs = new URLSearchParams({ crewUserId, vesselId, startDate, endDate });
+        const qs = new URLSearchParams({ crewUserId, startDate, endDate });
+        if (vesselId) qs.set('vesselId', vesselId);
         if (excludeId) qs.set('excludeId', excludeId);
         const res = await fetch(`/api/crew-record-documents/conflicts?${qs}`, {
           headers: bearerHeaders(token),
@@ -452,21 +453,28 @@ function DateConflictNotice({
 }
 
 /**
- * Vessel-facing list + upload for files attached to a crew record
- * (historical testimonials, manual scans). Crew see the same files
- * on Career documents → From vessels.
+ * List + upload for files attached to a crew record (historical testimonials,
+ * scans from before SeaJourney). Used by vessels (Manage Crew) and by crew
+ * self-upload on Career documents.
  */
 export function CrewRecordDocumentsPanel({
   crewUserId,
   crewDisplayName,
-  vesselId,
+  vesselId: vesselIdProp = null,
+  vesselOptions = [],
   canManage,
+  selfUpload = false,
   className,
 }: {
   crewUserId: string;
   crewDisplayName?: string;
-  vesselId: string;
+  /** Required for vessel managers; optional for crew self-upload. */
+  vesselId?: string | null;
+  /** Past/current vessels the crew can link a legacy file to. */
+  vesselOptions?: Array<{ id: string; name: string }>;
   canManage: boolean;
+  /** Crew/captain uploading their own papers. */
+  selfUpload?: boolean;
   className?: string;
 }) {
   const { supabase, session } = useSupabase();
@@ -490,18 +498,26 @@ export function CrewRecordDocumentsPanel({
   const [issuedOpen, setIssuedOpen] = useState(false);
   const [seaTime, setSeaTime] = useState<SeaTimeDraft>(emptySeaTime);
   const [extracting, setExtracting] = useState(false);
+  const [selectedVesselId, setSelectedVesselId] = useState<string>(
+    vesselIdProp || '',
+  );
+  const [externalVesselName, setExternalVesselName] = useState('');
 
   const [editDoc, setEditDoc] = useState<CrewRecordDocument | null>(null);
   const [editSeaTime, setEditSeaTime] = useState<SeaTimeDraft>(emptySeaTime);
   const [editSaving, setEditSaving] = useState(false);
 
-  const who = crewDisplayName || 'this crew member';
+  const who = selfUpload
+    ? 'You'
+    : crewDisplayName || 'this crew member';
   const token = session?.access_token;
   const showSeaTime = isSeaServiceRecordKind(documentKind);
+  const conflictVesselId =
+    selectedVesselId || vesselIdProp || null;
   const addConflictState = useSeaDateConflicts({
     token,
     crewUserId,
-    vesselId,
+    vesselId: conflictVesselId,
     startDate: seaTime.startDate,
     endDate: seaTime.endDate,
     enabled: formOpen && showSeaTime,
@@ -509,7 +525,7 @@ export function CrewRecordDocumentsPanel({
   const editConflictState = useSeaDateConflicts({
     token,
     crewUserId,
-    vesselId,
+    vesselId: conflictVesselId,
     startDate: editSeaTime.startDate,
     endDate: editSeaTime.endDate,
     excludeId: editDoc?.id ?? null,
@@ -528,7 +544,8 @@ export function CrewRecordDocumentsPanel({
     if (!token) return;
     setLoading(true);
     try {
-      const qs = new URLSearchParams({ crewUserId, vesselId });
+      const qs = new URLSearchParams({ crewUserId });
+      if (!selfUpload && vesselIdProp) qs.set('vesselId', vesselIdProp);
       const res = await fetch(`/api/crew-record-documents?${qs}`, {
         headers: bearerHeaders(token),
       });
@@ -544,11 +561,15 @@ export function CrewRecordDocumentsPanel({
     } finally {
       setLoading(false);
     }
-  }, [token, crewUserId, vesselId, toast]);
+  }, [token, crewUserId, vesselIdProp, selfUpload, toast]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (vesselIdProp) setSelectedVesselId(vesselIdProp);
+  }, [vesselIdProp]);
 
   const resetForm = () => {
     setTitle('');
@@ -560,6 +581,8 @@ export function CrewRecordDocumentsPanel({
     setIsDragging(false);
     setSeaTime(emptySeaTime());
     setExtracting(false);
+    setSelectedVesselId(vesselIdProp || '');
+    setExternalVesselName('');
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -659,12 +682,27 @@ export function CrewRecordDocumentsPanel({
       toast({ variant: 'destructive', title: 'Add a title' });
       return;
     }
+    const vesselId = selectedVesselId.trim() || vesselIdProp || '';
+    const externalName = externalVesselName.trim();
+    if (!vesselId && !externalName) {
+      toast({
+        variant: 'destructive',
+        title: selfUpload ? 'Add a vessel' : 'Vessel required',
+        description: selfUpload
+          ? 'Pick a SeaJourney vessel or type the name of the vessel this paper is from.'
+          : 'Select the vessel this document belongs to.',
+      });
+      return;
+    }
     setSaving(true);
     try {
       const body = new FormData();
       body.append('file', file);
       body.append('crewUserId', crewUserId);
-      body.append('vesselId', vesselId);
+      if (vesselId) body.append('vesselId', vesselId);
+      if (!vesselId && externalName) {
+        body.append('externalVesselName', externalName);
+      }
       body.append('title', title.trim());
       body.append('documentKind', documentKind);
       body.append('origin', origin);
@@ -684,14 +722,18 @@ export function CrewRecordDocumentsPanel({
 
       toast({
         title: 'Document added',
-        description: `${who} can now see this on their career documents.`,
+        description: selfUpload
+          ? 'Saved to your career documents archive.'
+          : `${who} can now see this on their career documents.`,
       });
-      void notifyCrewOfDocumentCreated(supabase, {
-        crewUserId,
-        documentKind: 'record_upload',
-        documentLabel: title.trim(),
-        vesselId,
-      });
+      if (!selfUpload && vesselId) {
+        void notifyCrewOfDocumentCreated(supabase, {
+          crewUserId,
+          documentKind: 'record_upload',
+          documentLabel: title.trim(),
+          vesselId,
+        });
+      }
       setFormOpen(false);
       resetForm();
       await load();
@@ -813,10 +855,14 @@ export function CrewRecordDocumentsPanel({
     <div className={cn('space-y-4', className)}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div>
-          <h4 className="font-semibold">Uploaded records</h4>
+          <h4 className="font-semibold">
+            {selfUpload ? 'Your uploaded records' : 'Uploaded records'}
+          </h4>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Attach testimonials or other files you already have — including ones created before SeaJourney.
-            {who ? ` ${who} will see them with a badge.` : ''}
+            {selfUpload
+              ? 'Upload digital copies of testimonials and papers from before SeaJourney — keep everything in one place.'
+              : 'Attach testimonials or other files you already have — including ones created before SeaJourney.'}
+            {!selfUpload && who ? ` ${who} will see them with a badge.` : ''}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -847,7 +893,9 @@ export function CrewRecordDocumentsPanel({
         </div>
       ) : documents.length === 0 ? (
         <p className="text-sm text-muted-foreground rounded-xl border border-dashed px-4 py-6 text-center">
-          No uploaded records yet. Add a past testimonial or other file this crew member should keep.
+          {selfUpload
+            ? 'No uploaded records yet. Add a past testimonial or other file you already have.'
+            : 'No uploaded records yet. Add a past testimonial or other file this crew member should keep.'}
         </p>
       ) : (
         <div className="grid gap-3">
@@ -963,9 +1011,13 @@ export function CrewRecordDocumentsPanel({
                 <Upload className="h-5 w-5 text-sky-700 dark:text-sky-300" />
               </div>
               <div className="min-w-0 space-y-1.5">
-                <DialogTitle className="text-xl tracking-tight">Add document</DialogTitle>
+                <DialogTitle className="text-xl tracking-tight">
+                  {selfUpload ? 'Upload existing document' : 'Add document'}
+                </DialogTitle>
                 <DialogDescription className="text-sm leading-relaxed">
-                  Attach a file to {who}'s record. For testimonials we can read sea time from the document, or you can enter the numbers.
+                  {selfUpload
+                    ? 'Upload a digital copy of a pre-approved testimonial or other paper from before SeaJourney. We can read sea time from the file, or you can enter it.'
+                    : `Attach a file to ${who}'s record. For testimonials we can read sea time from the document, or you can enter the numbers.`}
                 </DialogDescription>
               </div>
             </div>
@@ -1084,6 +1136,47 @@ export function CrewRecordDocumentsPanel({
                     placeholder="e.g. Sea service testimonial 2022–2024"
                   />
                 </div>
+
+                {selfUpload || !vesselIdProp ? (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label>SeaJourney vessel (optional)</Label>
+                      <Select
+                        value={selectedVesselId || '__none__'}
+                        onValueChange={(v) => {
+                          const next = v === '__none__' ? '' : v;
+                          setSelectedVesselId(next);
+                          if (next) setExternalVesselName('');
+                        }}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="None — use name below" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">None — other vessel</SelectItem>
+                          {vesselOptions.map((v) => (
+                            <SelectItem key={v.id} value={v.id}>
+                              {v.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="crd-external-vessel">
+                        Vessel name {!selectedVesselId ? '(required)' : '(optional)'}
+                      </Label>
+                      <Input
+                        id="crd-external-vessel"
+                        value={externalVesselName}
+                        disabled={Boolean(selectedVesselId)}
+                        onChange={(e) => setExternalVesselName(e.target.value)}
+                        placeholder="e.g. M/Y Example"
+                      />
+                    </div>
+                  </div>
+                ) : null}
+
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="space-y-1.5">
                     <Label>Type</Label>

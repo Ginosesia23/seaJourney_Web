@@ -35,8 +35,14 @@ export const ONBOARD_LEAVE_LOG_HORIZON_DAYS = 366;
 
 export const ONBOARD_TOGGLE_LOG_NOTE = `${ONBOARD_TOGGLE_LEAVE_MARKER} Off-board via Onboard Tracker`;
 
+/** Local calendar day — used for Onboard Tracker UI windows. */
 function todayIso(from: Date = new Date()): string {
   return format(startOfDay(from), 'yyyy-MM-dd');
+}
+
+/** UTC calendar day — must match AIS `logDateForLiveAisSync`. */
+function todayIsoUtc(from: Date = new Date()): string {
+  return from.toISOString().slice(0, 10);
 }
 
 function eachDateInclusive(startIso: string, endIso: string): string[] {
@@ -201,11 +207,16 @@ export async function applyOnboardToggleToCrewLogs(args: {
   daysTouched: number;
   skipped?: 'noop';
 }> {
-  const today = todayIso();
+  // Prefer the earlier of local vs UTC "today" so leave fill/clear covers the
+  // AIS UTC day even when the server process TZ differs from UTC.
+  const todayLocal = todayIso();
+  const todayUtc = todayIsoUtc();
+  const today = todayLocal <= todayUtc ? todayLocal : todayUtc;
 
   if (args.onboard) {
     // Clear today and future days that we wrote with the toggle marker,
     // plus today's on-leave even if the crew wrote it themselves.
+    const clearFrom = today;
     const [{ data: rows, error }, { data: todayLeave, error: todayErr }] =
       await Promise.all([
         supabaseAdmin
@@ -213,14 +224,14 @@ export async function applyOnboardToggleToCrewLogs(args: {
           .select('id, date, notes')
           .eq('user_id', args.crewUserId)
           .eq('vessel_id', args.vesselId)
-          .gte('date', today)
+          .gte('date', clearFrom)
           .like('notes', `${ONBOARD_TOGGLE_LEAVE_MARKER}%`),
         supabaseAdmin
           .from('daily_state_logs')
           .select('id')
           .eq('user_id', args.crewUserId)
           .eq('vessel_id', args.vesselId)
-          .eq('date', today)
+          .in('date', Array.from(new Set([todayLocal, todayUtc])))
           .eq('state', 'on-leave'),
       ]);
 
@@ -359,6 +370,7 @@ export async function syncOnboardFromCrewDailyState(args: {
   );
   const intent = crewDailyStateOnboardIntent({
     todayIso: todayIso(),
+    todayIsoAlt: todayIsoUtc(),
     dateIso: args.dateIso,
     state: args.state,
     hasOpenToggleLeave,
@@ -409,13 +421,29 @@ export async function syncOnboardFromCrewDailyState(args: {
       vesselId: args.vesselId,
       asOfIso: args.dateIso,
     });
+    // Clear future tracker leave logs and resume AIS entitlement.
+    await applyOnboardToggleToCrewLogs({
+      crewUserId: args.crewUserId,
+      vesselId: args.vesselId,
+      onboard: true,
+    });
   } else {
+    const leaveEndIso = format(manualSignOffOverrideUntil(), 'yyyy-MM-dd');
     await openOrExtendOnboardToggleLeave({
       crewUserId: args.crewUserId,
       vesselId: args.vesselId,
       vesselUserId: (vessel?.vessel_manager_id as string) || args.crewUserId,
-      leaveEndIso: format(manualSignOffOverrideUntil(), 'yyyy-MM-dd'),
+      leaveEndIso,
       startIso: args.dateIso,
+    });
+    // Same path as Onboard Tracker: pre-fill on-leave days so AIS cannot keep
+    // writing vessel underway/at-anchor onto the crew calendar while away.
+    await applyOnboardToggleToCrewLogs({
+      crewUserId: args.crewUserId,
+      vesselId: args.vesselId,
+      onboard: false,
+      startIso: args.dateIso,
+      leaveEndIso,
     });
   }
 
@@ -463,7 +491,7 @@ export async function notifyCrewOnboardChange(args: {
 export async function hasOpenOnboardToggleLeave(
   crewUserId: string,
   vesselId: string,
-  dateIso: string = todayIso(),
+  dateIso: string = todayIsoUtc(),
 ): Promise<boolean> {
   const { data, error } = await supabaseAdmin
     .from('crew_leave_periods')
@@ -483,16 +511,39 @@ export async function hasOpenOnboardToggleLeave(
   return !!data;
 }
 
+/** Any leave period covering the date (toggle or planner) for this crew/vessel. */
+export async function hasCoveringLeavePeriod(
+  crewUserId: string,
+  vesselId: string,
+  dateIso: string = todayIsoUtc(),
+): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from('crew_leave_periods')
+    .select('id')
+    .eq('crew_user_id', crewUserId)
+    .eq('vessel_id', vesselId)
+    .lte('start_date', dateIso)
+    .gte('end_date', dateIso)
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    console.warn('[onboard-leave] leave period check failed', error.message);
+    return false;
+  }
+  return !!data;
+}
+
 /**
  * True when AIS / daily sync should force `on-leave` for this crew today:
- * open tagged leave, or an active manual off-board override.
+ * open leave period, tagged tracker leave, or an active manual off-board override.
  */
 export async function shouldForceOnLeaveFromOnboardTracker(
   crewUserId: string,
   vesselId: string,
-  dateIso: string = todayIso(),
+  dateIso: string = todayIsoUtc(),
 ): Promise<boolean> {
-  if (await hasOpenOnboardToggleLeave(crewUserId, vesselId, dateIso)) {
+  if (await hasCoveringLeavePeriod(crewUserId, vesselId, dateIso)) {
     return true;
   }
 
@@ -505,8 +556,12 @@ export async function shouldForceOnLeaveFromOnboardTracker(
     .maybeSingle();
 
   if (error || !data) return false;
-  if (data.onboard !== false || !data.onboard_override_until) return false;
-  return new Date(data.onboard_override_until as string) > new Date();
+  // Off-board without an expiry still means leave for AIS purposes.
+  if (data.onboard === false) {
+    if (!data.onboard_override_until) return true;
+    return new Date(data.onboard_override_until as string) > new Date();
+  }
+  return false;
 }
 
 /**
@@ -515,11 +570,14 @@ export async function shouldForceOnLeaveFromOnboardTracker(
  */
 export function crewAisSeaServiceEligibilityFromFacts(facts: {
   dailyState: string | null | undefined;
+  /** Latest log before today. Used when today has no row yet. */
+  previousDailyState?: string | null;
   forceOnLeaveFromTracker: boolean;
-}): { eligible: boolean; reason: string | null } {
+}): { eligible: boolean; reason: string | null; carryOnLeaveForward: boolean } {
   if (facts.dailyState === 'on-leave') {
     return {
       eligible: false,
+      carryOnLeaveForward: false,
       reason:
         'Daily state is On Leave — AIS sea-service paused until back on board.',
     };
@@ -527,22 +585,35 @@ export function crewAisSeaServiceEligibilityFromFacts(facts: {
   if (facts.forceOnLeaveFromTracker) {
     return {
       eligible: false,
+      carryOnLeaveForward: true,
       reason:
-        'Crew marked off board via Onboard Tracker — AIS sea-service skipped.',
+        'Crew is on leave / off board — AIS sea-service paused until back on board.',
     };
   }
-  return { eligible: true, reason: null };
+  const todayUnset = facts.dailyState == null || facts.dailyState === '';
+  if (todayUnset && facts.previousDailyState === 'on-leave') {
+    return {
+      eligible: false,
+      carryOnLeaveForward: true,
+      reason:
+        'Still on leave from the previous day — AIS sea-service stays paused until an onboard state is set.',
+    };
+  }
+  return { eligible: true, reason: null, carryOnLeaveForward: false };
 }
 
 /**
  * Authoritative backend check: may vessel AIS contribute to THIS crew
  * member's sea-service for `dateIso`?
  *
- * Vessel AIS polling / vessel_daily_ais_summary are independent — this only
- * gates crew samples and AIS-generated daily_state_logs.
+ * Vessel-plan AIS polling is independent — this only gates crew samples /
+ * AIS-generated daily_state_logs, and whether Premium crew can fund polling.
+ * When the last crew-funded member goes on leave (no vessel plan), entitlement
+ * drops `premium_crew` and polling pauses.
  *
  * Not eligible when:
  *   • today's daily_state_log is already on-leave (manual or tracker)
+ *   • today has no log yet and the previous day is still on-leave
  *   • Onboard Tracker leave / active off-board override covers the date
  *
  * Eligibility is always derived from DB state — never from a client flag.
@@ -550,15 +621,72 @@ export function crewAisSeaServiceEligibilityFromFacts(facts: {
 export async function isCrewEligibleForAisSeaService(
   crewUserId: string,
   vesselId: string,
-  dateIso: string = todayIso(),
-): Promise<{ eligible: boolean; reason: string | null }> {
-  const { data: todayLog } = await supabaseAdmin
-    .from('daily_state_logs')
-    .select('state')
-    .eq('user_id', crewUserId)
-    .eq('vessel_id', vesselId)
-    .eq('date', dateIso)
-    .maybeSingle();
+  dateIso: string = todayIsoUtc(),
+): Promise<{ eligible: boolean; reason: string | null; carryOnLeaveForward: boolean }> {
+  // Prefer the active vessel log, but also honour on-leave on any vessel for
+  // this date so AIS cannot keep writing vessel state after a leave change.
+  const [{ data: todayLog }, { data: anyLeaveToday }] = await Promise.all([
+    supabaseAdmin
+      .from('daily_state_logs')
+      .select('state')
+      .eq('user_id', crewUserId)
+      .eq('vessel_id', vesselId)
+      .eq('date', dateIso)
+      .maybeSingle(),
+    supabaseAdmin
+      .from('daily_state_logs')
+      .select('id')
+      .eq('user_id', crewUserId)
+      .eq('date', dateIso)
+      .eq('state', 'on-leave')
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  let todayState = (todayLog?.state as string | undefined) ?? null;
+  if (!todayState && anyLeaveToday) {
+    todayState = 'on-leave';
+  }
+
+  let previousDailyState: string | null = null;
+  if (!todayState) {
+    const { data: previousLog } = await supabaseAdmin
+      .from('daily_state_logs')
+      .select('state')
+      .eq('user_id', crewUserId)
+      .eq('vessel_id', vesselId)
+      .lt('date', dateIso)
+      .order('date', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    previousDailyState = (previousLog?.state as string | undefined) ?? null;
+
+    if (previousDailyState !== 'on-leave') {
+      const { data: previousLeaveAny } = await supabaseAdmin
+        .from('daily_state_logs')
+        .select('state')
+        .eq('user_id', crewUserId)
+        .eq('state', 'on-leave')
+        .lt('date', dateIso)
+        .order('date', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (previousLeaveAny?.state === 'on-leave') {
+        // Only carry forward if that leave day is the crew's latest log overall.
+        const { data: latestAny } = await supabaseAdmin
+          .from('daily_state_logs')
+          .select('date, state')
+          .eq('user_id', crewUserId)
+          .lt('date', dateIso)
+          .order('date', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (latestAny?.state === 'on-leave') {
+          previousDailyState = 'on-leave';
+        }
+      }
+    }
+  }
 
   const forceOnLeaveFromTracker = await shouldForceOnLeaveFromOnboardTracker(
     crewUserId,
@@ -567,7 +695,8 @@ export async function isCrewEligibleForAisSeaService(
   );
 
   return crewAisSeaServiceEligibilityFromFacts({
-    dailyState: (todayLog?.state as string | undefined) ?? null,
+    dailyState: todayState,
+    previousDailyState,
     forceOnLeaveFromTracker,
   });
 }

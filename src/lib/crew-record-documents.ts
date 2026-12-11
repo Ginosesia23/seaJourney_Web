@@ -16,8 +16,11 @@ export type CrewRecordDocumentOrigin = (typeof CREW_RECORD_DOCUMENT_ORIGINS)[num
 export type CrewRecordDocument = {
   id: string;
   crewUserId: string;
-  vesselId: string;
+  /** Null when the file is a legacy upload for an off-platform vessel. */
+  vesselId: string | null;
   vesselName: string | null;
+  /** Free-text vessel name when vesselId is null. */
+  externalVesselName: string | null;
   uploadedByUserId: string;
   title: string;
   documentKind: CrewRecordDocumentKind;
@@ -367,11 +370,23 @@ export function mapCrewRecordDocumentRow(
   row: Record<string, unknown>,
   vesselName?: string | null,
 ): CrewRecordDocument {
+  const vesselId =
+    row.vessel_id != null && String(row.vessel_id).trim()
+      ? String(row.vessel_id)
+      : null;
+  const externalVesselName =
+    typeof row.external_vessel_name === 'string' && row.external_vessel_name.trim()
+      ? row.external_vessel_name.trim()
+      : null;
   return {
     id: String(row.id),
     crewUserId: String(row.crew_user_id),
-    vesselId: String(row.vessel_id),
-    vesselName: vesselName ?? (typeof row.vessel_name === 'string' ? row.vessel_name : null),
+    vesselId,
+    vesselName:
+      vesselName ??
+      externalVesselName ??
+      (typeof row.vessel_name === 'string' ? row.vessel_name : null),
+    externalVesselName,
     uploadedByUserId: String(row.uploaded_by_user_id),
     title: String(row.title ?? ''),
     documentKind: isCrewRecordDocumentKind(String(row.document_kind))

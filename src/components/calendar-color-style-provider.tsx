@@ -17,7 +17,6 @@ import {
   DEFAULT_CALENDAR_COLOR_STYLE,
   getCalendarColorStyle,
   parseCalendarColorStyle,
-  getCalendarAppearance,
   setCalendarAppearance,
   setCalendarColorStyle,
   type CalendarAppearance,
@@ -29,12 +28,15 @@ type CalendarColorStyleContextValue = {
   style: CalendarColorStyle;
   appearance: CalendarAppearance;
   setStyle: (style: CalendarColorStyle) => void;
+  /** Bumps when style or appearance changes — use in deps if you cache colors. */
+  colorRevision: number;
 };
 
 const CalendarColorStyleContext = createContext<CalendarColorStyleContextValue>({
   style: DEFAULT_CALENDAR_COLOR_STYLE,
   appearance: 'light',
   setStyle: () => {},
+  colorRevision: 0,
 });
 
 function readDocumentAppearance(): CalendarAppearance {
@@ -54,6 +56,11 @@ function readStoredStyle(): CalendarColorStyle {
   }
 }
 
+function resolveAppearance(resolvedTheme: string | undefined): CalendarAppearance {
+  if (resolvedTheme === 'light' || resolvedTheme === 'dark') return resolvedTheme;
+  return readDocumentAppearance();
+}
+
 export function CalendarColorStyleProvider({
   children,
   userId,
@@ -68,19 +75,12 @@ export function CalendarColorStyleProvider({
   const [style, setStyleState] = useState<CalendarColorStyle>(
     () => initialStyle ?? readStoredStyle(),
   );
-  const nextAppearance: CalendarAppearance =
-    resolvedTheme === 'light' || resolvedTheme === 'dark'
-      ? resolvedTheme
-      : readDocumentAppearance();
-  const [appearance, setAppearanceState] = useState<CalendarAppearance>(nextAppearance);
+  const [appearance, setAppearanceState] = useState<CalendarAppearance>(() =>
+    resolveAppearance(resolvedTheme),
+  );
+  const [colorRevision, setColorRevision] = useState(0);
 
-  if (getCalendarAppearance() !== nextAppearance) {
-    setCalendarAppearance(nextAppearance);
-  }
-  if (appearance !== nextAppearance) {
-    setAppearanceState(nextAppearance);
-  }
-
+  // Keep module globals + React state aligned with the chosen style.
   useEffect(() => {
     const next = initialStyle ?? readStoredStyle();
     setCalendarColorStyle(next);
@@ -89,15 +89,26 @@ export function CalendarColorStyleProvider({
 
   useEffect(() => {
     setCalendarColorStyle(style);
+    setColorRevision((n) => n + 1);
   }, [style]);
+
+  // Keep module globals + React state aligned with the app theme.
+  useEffect(() => {
+    const next = resolveAppearance(resolvedTheme);
+    setCalendarAppearance(next);
+    setAppearanceState(next);
+    setColorRevision((n) => n + 1);
+  }, [resolvedTheme]);
 
   useEffect(() => {
     const root = document.documentElement;
     const sync = () => {
-      const next = root.classList.contains('dark') ? 'dark' : 'light';
+      const next: CalendarAppearance = root.classList.contains('dark') ? 'dark' : 'light';
       setCalendarAppearance(next);
-      setAppearanceState(next);
+      setAppearanceState((prev) => (prev === next ? prev : next));
+      setColorRevision((n) => n + 1);
     };
+    sync();
     const observer = new MutationObserver(sync);
     observer.observe(root, { attributes: true, attributeFilter: ['class'] });
     return () => observer.disconnect();
@@ -128,8 +139,8 @@ export function CalendarColorStyleProvider({
   );
 
   const value = useMemo(
-    () => ({ style, appearance, setStyle }),
-    [appearance, setStyle, style],
+    () => ({ style, appearance, setStyle, colorRevision }),
+    [appearance, colorRevision, setStyle, style],
   );
 
   return (

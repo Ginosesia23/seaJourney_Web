@@ -56,6 +56,8 @@ import {
   Download,
   BookMarked,
   BookPlus,
+  Activity,
+  Route,
 } from 'lucide-react';
 
 import { useSupabase, useUser } from '@/supabase';
@@ -516,6 +518,12 @@ type ViewSelection =
   | { mode: 'month'; month: string }
   | { mode: 'all' };
 
+/** Passage lines vs career density heatmap. */
+type MapRenderMode = 'tracks' | 'heatmap';
+
+const CAREER_HEATMAP_SOURCE_ID = 'passages:career-heatmap';
+const CAREER_HEATMAP_LAYER_ID = 'passages:career-heatmap:heat';
+
 type LivePosition = {
   lat: number;
   lon: number;
@@ -667,6 +675,9 @@ export default function PassagesMapPage() {
     mode: 'month',
     month: currentMonthKeyClient(),
   }));
+  /** Tracks = passage lines; Heatmap = career density from all-time history. */
+  const [renderMode, setRenderMode] = React.useState<MapRenderMode>('tracks');
+  const viewBeforeHeatmapRef = React.useRef<ViewSelection | null>(null);
 
   // Deep-link from Passage Logbook: ?month=YYYY-MM&vessel=<uuid>
   const deepLinkAppliedRef = React.useRef(false);
@@ -1214,6 +1225,27 @@ export default function PassagesMapPage() {
     if (target) goToMonth(target);
   }, [canGoNext, availableMonths, monthIndex, goToMonth]);
   const goAll = React.useCallback(() => setView({ mode: 'all' }), []);
+
+  const setMapRenderMode = React.useCallback(
+    (mode: MapRenderMode) => {
+      if (mode === renderMode) return;
+      if (mode === 'heatmap') {
+        viewBeforeHeatmapRef.current = view;
+        setSelectedPassage(null);
+        setScrubSample(null);
+        setScrubProgress(0);
+        setRenderMode('heatmap');
+        // Career heatmap needs the full cached history.
+        if (view.mode !== 'all') setView({ mode: 'all' });
+        return;
+      }
+      setRenderMode('tracks');
+      const prev = viewBeforeHeatmapRef.current;
+      viewBeforeHeatmapRef.current = null;
+      if (prev) setView(prev);
+    },
+    [renderMode, view],
+  );
   const goCurrent = React.useCallback(
     () => goToMonth(currentMonthKeyClient()),
     [goToMonth],
@@ -1344,17 +1376,19 @@ export default function PassagesMapPage() {
         hiddenVessels={hiddenVessels}
         focusedVesselId={focusedVesselId}
         styleId={styleId}
+        renderMode={renderMode}
         discoveredPlaces={discoveredPlaces}
         // Re-fit whenever the selected view finishes loading — not on
         // every vessel-hide toggle, which would feel jarring.
         fitToken={
           isLoading
             ? null
-            : `${view.mode}:${view.mode === 'month' ? view.month : 'all'}:${tracks?.totals.passageCount ?? 0}`
+            : `${view.mode}:${view.mode === 'month' ? view.month : 'all'}:${renderMode}:${tracks?.totals.passageCount ?? 0}`
         }
         sidebarCollapsed={sidebarCollapsed}
-        timelineActive={Boolean(selectedPassage)}
+        timelineActive={Boolean(selectedPassage) && renderMode === 'tracks'}
         onPassageSelect={(sel) => {
+          if (renderMode !== 'tracks') return;
           setSelectedPassage(sel);
           setScrubProgress(0);
           requestAnimationFrame(() => {
@@ -1383,9 +1417,11 @@ export default function PassagesMapPage() {
         >
           <div className="map-chrome-panel flex items-center gap-2 rounded-full border border-white/10 bg-slate-950/85 px-4 py-2 text-xs font-medium text-white/85 shadow-xl shadow-black/40 backdrop-blur-xl">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
-            {view.mode === 'all'
-              ? 'Loading all-time history…'
-              : `Loading ${monthLabelTitleCase(view.month)}…`}
+            {renderMode === 'heatmap'
+              ? 'Building density map…'
+              : view.mode === 'all'
+                ? 'Loading all-time history…'
+                : `Loading ${monthLabelTitleCase(view.month)}…`}
           </div>
         </div>
       )}
@@ -1483,6 +1519,7 @@ export default function PassagesMapPage() {
         tracks={tracks}
         live={live}
         view={view}
+        renderMode={renderMode}
         isLoading={isLoading}
         error={error}
         isVesselAccount={isVesselAccount}
@@ -1500,6 +1537,7 @@ export default function PassagesMapPage() {
         onAll={goAll}
         onCurrent={goCurrent}
         onGoToMonth={goToMonth}
+        onRenderModeChange={setMapRenderMode}
         onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
         onStyleChange={handleStyleChange}
         onToggleVessel={(vesselId) => {
@@ -1580,7 +1618,7 @@ export default function PassagesMapPage() {
         onExportVoyageCard={() => void handleExportVoyageCard()}
       />
 
-      {selectedPassageMeta && (
+      {selectedPassageMeta && renderMode === 'tracks' && (
         <div
           className="pointer-events-none absolute bottom-5 left-1/2 z-30 w-[min(92vw,720px)] -translate-x-1/2 animate-in fade-in slide-in-from-bottom-2 duration-300"
           data-map-chrome={mapChromeTone(styleId)}
@@ -1651,6 +1689,7 @@ const PassagesMapCanvas = React.forwardRef<
     hiddenVessels: Set<string>;
     focusedVesselId: string | null;
     styleId: MapStyleId;
+    renderMode?: MapRenderMode;
     /** Town/port labels unlocked by sailing near them. */
     discoveredPlaces: DiscoveredPlace[];
     /** When this token changes (and is non-null), re-fit the camera. */
@@ -1671,6 +1710,7 @@ const PassagesMapCanvas = React.forwardRef<
     hiddenVessels,
     focusedVesselId,
     styleId,
+    renderMode = 'tracks',
     discoveredPlaces,
     fitToken,
     sidebarCollapsed,
@@ -1691,6 +1731,7 @@ const PassagesMapCanvas = React.forwardRef<
   const hiddenRef = React.useRef(hiddenVessels);
   const focusedVesselIdRef = React.useRef(focusedVesselId);
   const styleIdRef = React.useRef(styleId);
+  const renderModeRef = React.useRef(renderMode);
   const sidebarCollapsedRef = React.useRef(sidebarCollapsed);
   const timelineActiveRef = React.useRef(timelineActive);
   const onPassageSelectRef = React.useRef(onPassageSelect);
@@ -1705,6 +1746,9 @@ const PassagesMapCanvas = React.forwardRef<
   React.useEffect(() => {
     discoveredPlacesRef.current = discoveredPlaces;
   }, [discoveredPlaces]);
+  React.useEffect(() => {
+    renderModeRef.current = renderMode;
+  }, [renderMode]);
   React.useEffect(() => {
     liveVesselsRef.current = liveVessels;
   }, [liveVessels]);
@@ -2536,6 +2580,7 @@ const PassagesMapCanvas = React.forwardRef<
           vesselMetaRef.current,
           focusedVesselIdRef.current,
           selectedPassageRef.current,
+          renderModeRef.current,
         );
         applyLiveOverlay(
           map,
@@ -2567,6 +2612,7 @@ const PassagesMapCanvas = React.forwardRef<
             vesselMetaRef.current,
             focusedVesselIdRef.current,
             selectedPassageRef.current,
+            renderModeRef.current,
           );
           applyLiveOverlay(
             map,
@@ -2635,6 +2681,7 @@ const PassagesMapCanvas = React.forwardRef<
             vesselMetaRef.current,
             focusedVesselIdRef.current,
             selectedPassageRef.current,
+            renderModeRef.current,
           );
           applyLiveOverlay(
             map,
@@ -2677,6 +2724,7 @@ const PassagesMapCanvas = React.forwardRef<
               vesselMetaRef.current,
               focusedVesselIdRef.current,
               selectedPassageRef.current,
+              renderModeRef.current,
             );
             applyLiveOverlay(
               map,
@@ -2789,8 +2837,9 @@ const PassagesMapCanvas = React.forwardRef<
       vesselMetaRef.current,
       focusedVesselId,
       selectedPassageRef.current,
+      renderMode,
     );
-  }, [vessels, hiddenVessels, styleId, focusedVesselId]);
+  }, [vessels, hiddenVessels, styleId, focusedVesselId, renderMode]);
 
   // Live positions + active underway tracks. Cheap to re-run — sources
   // are upserted in place and HTML markers are moved rather than
@@ -2882,6 +2931,7 @@ const PassagesMapCanvas = React.forwardRef<
         vesselMetaRef.current,
         focusedVesselIdRef.current,
         selectedPassageRef.current,
+        renderModeRef.current,
       );
       applyLiveOverlay(
         map,
@@ -3341,6 +3391,193 @@ const PassagesMapCanvas = React.forwardRef<
  * The id is just the feature's index within the FeatureCollection —
  * unique per-source, which is all feature-state needs.
  */
+function buildCareerHeatPoints(
+  vessels: VesselResponse[],
+  hiddenVessels: Set<string>,
+): GeoJSON.FeatureCollection {
+  const features: GeoJSON.Feature[] = [];
+  for (const vessel of vessels) {
+    if (hiddenVessels.has(vessel.vesselId)) continue;
+    for (const feature of vessel.featureCollection?.features ?? []) {
+      if (!feature?.geometry || feature.geometry.type !== 'LineString') continue;
+      const coords = feature.geometry.coordinates as [number, number][];
+      if (!coords?.length) continue;
+      // Stride dense tracks so all-time heatmaps stay interactive.
+      const stride =
+        coords.length > 8000 ? 4 : coords.length > 3000 ? 3 : coords.length > 1200 ? 2 : 1;
+      for (let i = 0; i < coords.length; i += stride) {
+        const c = coords[i];
+        if (!c || c.length < 2 || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) {
+          continue;
+        }
+        features.push({
+          type: 'Feature',
+          properties: { weight: 1 },
+          geometry: { type: 'Point', coordinates: [c[0], c[1]] },
+        });
+      }
+    }
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+/**
+ * Chart-style density overlay — monochrome cool blue, restrained opacity,
+ * zoom-aware radius so it reads as AIS traffic density rather than a
+ * neon “heat” viz.
+ */
+function careerHeatmapPaint(tone: 'dark' | 'muted' | 'light'): Record<string, unknown> {
+  const ramp =
+    tone === 'light'
+      ? ([
+          0,
+          'rgba(0,0,0,0)',
+          0.1,
+          'rgba(30, 64, 100, 0.04)',
+          0.25,
+          'rgba(37, 99, 140, 0.1)',
+          0.45,
+          'rgba(14, 116, 160, 0.18)',
+          0.65,
+          'rgba(3, 105, 161, 0.28)',
+          0.85,
+          'rgba(2, 132, 199, 0.38)',
+          1,
+          'rgba(7, 89, 133, 0.5)',
+        ] as const)
+      : ([
+          0,
+          'rgba(0,0,0,0)',
+          0.1,
+          'rgba(56, 120, 168, 0.05)',
+          0.25,
+          'rgba(70, 140, 190, 0.12)',
+          0.45,
+          'rgba(90, 170, 210, 0.2)',
+          0.65,
+          'rgba(120, 195, 230, 0.3)',
+          0.85,
+          'rgba(160, 215, 240, 0.4)',
+          1,
+          'rgba(200, 232, 248, 0.52)',
+        ] as const);
+
+  return {
+    'heatmap-weight': [
+      'interpolate',
+      ['linear'],
+      ['get', 'weight'],
+      0,
+      0,
+      1,
+      0.7,
+    ],
+    'heatmap-intensity': [
+      'interpolate',
+      ['linear'],
+      ['zoom'],
+      0,
+      0.18,
+      3,
+      0.28,
+      5,
+      0.4,
+      7,
+      0.52,
+      10,
+      0.64,
+      13,
+      0.72,
+      16,
+      0.8,
+    ],
+    'heatmap-color': ['interpolate', ['linear'], ['heatmap-density'], ...ramp],
+    'heatmap-radius': [
+      'interpolate',
+      ['linear'],
+      ['zoom'],
+      0,
+      22,
+      3,
+      26,
+      5,
+      22,
+      7,
+      18,
+      9,
+      14,
+      11,
+      11,
+      13,
+      9,
+      15,
+      7,
+      17,
+      6,
+    ],
+    'heatmap-opacity': [
+      'interpolate',
+      ['linear'],
+      ['zoom'],
+      0,
+      0.48,
+      5,
+      0.55,
+      9,
+      0.6,
+      12,
+      0.5,
+      15,
+      0.38,
+      17,
+      0.28,
+    ],
+  };
+}
+
+function applyCareerHeatmap(
+  map: MapLibreMap,
+  vessels: VesselResponse[],
+  hiddenVessels: Set<string>,
+  enabled: boolean,
+  styleId: MapStyleId = 'deep-sea',
+) {
+  if (!enabled) {
+    if (map.getLayer(CAREER_HEATMAP_LAYER_ID)) {
+      map.setLayoutProperty(CAREER_HEATMAP_LAYER_ID, 'visibility', 'none');
+    }
+    return;
+  }
+
+  const data = buildCareerHeatPoints(vessels, hiddenVessels);
+  const existing = map.getSource(CAREER_HEATMAP_SOURCE_ID) as GeoJSONSource | undefined;
+  if (existing) {
+    existing.setData(data as any);
+  } else {
+    map.addSource(CAREER_HEATMAP_SOURCE_ID, {
+      type: 'geojson',
+      data: data as any,
+    });
+  }
+
+  const tone = MAP_STYLES[styleId]?.tone ?? 'dark';
+  const heatPaint = careerHeatmapPaint(tone);
+
+  if (!map.getLayer(CAREER_HEATMAP_LAYER_ID)) {
+    map.addLayer({
+      id: CAREER_HEATMAP_LAYER_ID,
+      type: 'heatmap',
+      source: CAREER_HEATMAP_SOURCE_ID,
+      paint: heatPaint as any,
+    });
+  } else {
+    map.setLayoutProperty(CAREER_HEATMAP_LAYER_ID, 'visibility', 'visible');
+    for (const [key, value] of Object.entries(heatPaint)) {
+      map.setPaintProperty(CAREER_HEATMAP_LAYER_ID, key as any, value as any);
+    }
+  }
+}
+
 function applyVesselLayers(
   map: MapLibreMap,
   vessels: VesselResponse[],
@@ -3351,10 +3588,12 @@ function applyVesselLayers(
   vesselMeta: Map<string, { name: string; colorHex: string }>,
   focusedVesselId: string | null = null,
   selectedPassage: { vesselId: string; featureId: number } | null = null,
+  renderMode: MapRenderMode = 'tracks',
 ) {
   const desiredSourceIds = new Set<string>();
   const tone = MAP_STYLES[styleId].tone;
   const paint = TRACK_PAINT_BY_TONE[tone];
+  const showTracks = renderMode === 'tracks';
   // MapLibre wipes all `addImage`-registered icons on setStyle, so any
   // style swap between the map's boot and our next apply would leave
   // the arrow layer failing to render (icon-image points at a
@@ -3816,8 +4055,9 @@ function applyVesselLayers(
       ] as any);
     }
 
-    // Visibility toggle — apply to every layer we own for this vessel.
-    const visibility = hiddenVessels.has(vessel.vesselId) ? 'none' : 'visible';
+    // Visibility — hide all track chrome in heatmap mode, else honour eye toggle.
+    const visibility =
+      !showTracks || hiddenVessels.has(vessel.vesselId) ? 'none' : 'visible';
     for (const id of [
       glowLayerId,
       casingLayerId,
@@ -3831,9 +4071,17 @@ function applyVesselLayers(
     }
   }
 
+  applyCareerHeatmap(
+    map,
+    vessels,
+    hiddenVessels,
+    renderMode === 'heatmap',
+    styleId,
+  );
+
   // Focused vessel draws above the dimmed stack so scrub + fly-to hit
   // its geometry first. Live overlay (called after this) still sits on top.
-  if (focusedVesselId) {
+  if (showTracks && focusedVesselId) {
     raiseVesselTrackLayers(map, focusedVesselId);
   }
 
@@ -5031,6 +5279,7 @@ function PassagesLegendOverlay({
   tracks,
   live,
   view,
+  renderMode,
   isLoading,
   error,
   isVesselAccount,
@@ -5048,6 +5297,7 @@ function PassagesLegendOverlay({
   onAll,
   onCurrent,
   onGoToMonth,
+  onRenderModeChange,
   onToggleCollapsed,
   onStyleChange,
   onToggleVessel,
@@ -5068,6 +5318,7 @@ function PassagesLegendOverlay({
   tracks: TracksResponse | null;
   live: LiveResponse | null;
   view: ViewSelection;
+  renderMode: MapRenderMode;
   isLoading: boolean;
   error: string | null;
   isVesselAccount: boolean;
@@ -5085,6 +5336,7 @@ function PassagesLegendOverlay({
   onAll: () => void;
   onCurrent: () => void;
   onGoToMonth: (monthKey: string) => void;
+  onRenderModeChange: (mode: MapRenderMode) => void;
   onToggleCollapsed: () => void;
   onStyleChange: (next: MapStyleId) => void;
   onToggleVessel: (vesselId: string) => void;
@@ -5251,6 +5503,7 @@ function PassagesLegendOverlay({
 
         <MonthNavigator
           view={view}
+          renderMode={renderMode}
           availableMonths={availableMonths}
           cachedMonths={cachedMonths}
           isLoading={isLoading}
@@ -5259,6 +5512,7 @@ function PassagesLegendOverlay({
           onAll={onAll}
           onCurrent={onCurrent}
           onGoToMonth={onGoToMonth}
+          onRenderModeChange={onRenderModeChange}
           canGoPrev={canGoPrev}
           canGoNext={canGoNext}
         />
@@ -5973,6 +6227,7 @@ function computeTripStats(
  */
 function MonthNavigator({
   view,
+  renderMode,
   availableMonths,
   cachedMonths,
   isLoading,
@@ -5983,8 +6238,10 @@ function MonthNavigator({
   onAll,
   onCurrent,
   onGoToMonth,
+  onRenderModeChange,
 }: {
   view: ViewSelection;
+  renderMode: MapRenderMode;
   availableMonths: string[];
   cachedMonths: Set<string>;
   isLoading: boolean;
@@ -5995,11 +6252,13 @@ function MonthNavigator({
   onAll: () => void;
   onCurrent: () => void;
   onGoToMonth: (monthKey: string) => void;
+  onRenderModeChange: (mode: MapRenderMode) => void;
 }) {
   const isAll = view.mode === 'all';
+  const isHeatmap = renderMode === 'heatmap';
   const currentKey = currentMonthKeyClient();
   const isOnCurrent = !isAll && view.month === currentKey;
-  const selectValue = isAll ? '__all__' : view.month;
+  const selectValue = isAll || isHeatmap ? '__all__' : view.month;
 
   // Ensure the active month is always in the option list even if the
   // server hasn't returned availableMonths yet.
@@ -6012,14 +6271,58 @@ function MonthNavigator({
 
   return (
     <div className="space-y-2 border-b border-white/10 px-3 py-2.5">
+      <div
+        className="flex items-center gap-0.5 rounded-lg p-0.5"
+        style={{ backgroundColor: 'rgba(255,255,255,0.04)' }}
+        role="group"
+        aria-label="Map view"
+      >
+        <button
+          type="button"
+          onClick={() => onRenderModeChange('tracks')}
+          disabled={isLoading}
+          className={cn(
+            'flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors',
+            !isHeatmap
+              ? 'bg-white/10 text-white shadow-sm'
+              : 'text-white/55 hover:text-white/80',
+          )}
+          title="Individual passage routes"
+        >
+          <Route className="h-3 w-3" />
+          Routes
+        </button>
+        <button
+          type="button"
+          onClick={() => onRenderModeChange('heatmap')}
+          disabled={isLoading}
+          className={cn(
+            'flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors',
+            isHeatmap
+              ? 'bg-white/10 text-white shadow-sm'
+              : 'text-white/55 hover:text-white/80',
+          )}
+          title="Career passage density across all cached history"
+        >
+          <Activity className="h-3 w-3" />
+          Density
+        </button>
+      </div>
+
+      {isHeatmap ? (
+        <p className="px-0.5 text-[10px] leading-relaxed text-white/40">
+          Passage density across your full cached history. Brighter areas were
+          sailed more often.
+        </p>
+      ) : null}
       <div className="flex items-center gap-1">
         <button
           type="button"
           onClick={onPrev}
-          disabled={!canGoPrev || isLoading || isAll}
+          disabled={!canGoPrev || isLoading || isAll || isHeatmap}
           className={cn(
             'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/70 transition-colors',
-            canGoPrev && !isLoading && !isAll
+            canGoPrev && !isLoading && !isAll && !isHeatmap
               ? 'hover:bg-white/10 hover:text-white'
               : 'cursor-not-allowed opacity-30',
           )}
@@ -6034,7 +6337,7 @@ function MonthNavigator({
         <select
           id="passages-map-month"
           value={selectValue}
-          disabled={isLoading}
+          disabled={isLoading || isHeatmap}
           onChange={(e) => {
             const v = e.target.value;
             if (v === '__all__') onAll();
@@ -6044,7 +6347,7 @@ function MonthNavigator({
             'h-8 min-w-0 flex-1 cursor-pointer rounded-lg border border-white/10',
             'bg-white/[0.04] px-2.5 text-[12px] font-medium text-white outline-none',
             'hover:bg-white/[0.06] focus:border-sky-400/40 focus:ring-1 focus:ring-sky-400/30',
-            'disabled:cursor-wait disabled:opacity-60',
+            'disabled:cursor-not-allowed disabled:opacity-60',
           )}
         >
           <option value="__all__" className="bg-slate-950 text-white">
@@ -6071,10 +6374,10 @@ function MonthNavigator({
         <button
           type="button"
           onClick={onNext}
-          disabled={!canGoNext || isLoading || isAll}
+          disabled={!canGoNext || isLoading || isAll || isHeatmap}
           className={cn(
             'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/70 transition-colors',
-            canGoNext && !isLoading && !isAll
+            canGoNext && !isLoading && !isAll && !isHeatmap
               ? 'hover:bg-white/10 hover:text-white'
               : 'cursor-not-allowed opacity-30',
           )}
@@ -6084,36 +6387,38 @@ function MonthNavigator({
         </button>
       </div>
 
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          onClick={onCurrent}
-          disabled={isOnCurrent || isLoading}
-          className={cn(
-            'flex-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors',
-            isOnCurrent
-              ? 'bg-sky-400/15 text-sky-200'
-              : 'bg-white/[0.03] text-white/60 hover:bg-white/[0.06] hover:text-white',
-          )}
-          title="Jump to the current month (C)"
-        >
-          This month
-        </button>
-        <button
-          type="button"
-          onClick={onAll}
-          disabled={isAll || isLoading}
-          className={cn(
-            'flex-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors',
-            isAll
-              ? 'bg-sky-400/15 text-sky-200'
-              : 'bg-white/[0.03] text-white/60 hover:bg-white/[0.06] hover:text-white',
-          )}
-          title="Show every cached passage (A)"
-        >
-          All time
-        </button>
-      </div>
+      {!isHeatmap ? (
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onCurrent}
+            disabled={isOnCurrent || isLoading}
+            className={cn(
+              'flex-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors',
+              isOnCurrent
+                ? 'bg-sky-400/15 text-sky-200'
+                : 'bg-white/[0.03] text-white/60 hover:bg-white/[0.06] hover:text-white',
+            )}
+            title="Jump to the current month (C)"
+          >
+            This month
+          </button>
+          <button
+            type="button"
+            onClick={onAll}
+            disabled={isAll || isLoading}
+            className={cn(
+              'flex-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors',
+              isAll
+                ? 'bg-sky-400/15 text-sky-200'
+                : 'bg-white/[0.03] text-white/60 hover:bg-white/[0.06] hover:text-white',
+            )}
+            title="Show every cached passage (A)"
+          >
+            All time
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

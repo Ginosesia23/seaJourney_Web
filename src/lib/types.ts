@@ -382,6 +382,18 @@ export interface CrewDaysOwed {
     updatedAt?: string;
 }
 
+/** Single travel day marked on the vessel leave planner. */
+export interface CrewTravelDay {
+    id: string;
+    crewUserId: string;
+    vesselId: string;
+    vesselUserId: string;
+    travelDate: string;
+    notes?: string | null;
+    createdAt?: string;
+    updatedAt?: string;
+}
+
 export type RotationUnit = 'days' | 'weeks' | 'months';
 
 export interface CrewRotation {

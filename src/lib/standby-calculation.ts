@@ -34,6 +34,9 @@ interface StandbyPeriod {
   precedingVoyageDays: number;
   allowedDays: number;
   countedDays: number;
+  /** Voyage that unlocked this standby block (for UI drill-down). */
+  precedingVoyageStartDate: Date;
+  precedingVoyageEndDate: Date;
 }
 
 export interface CalculateStandbyDaysOptions {
@@ -358,6 +361,8 @@ export function calculateStandbyDays(
         precedingVoyageDays: voyageSpanDays, // Use spanDays (includes part-of-active-passage) instead of voyage.days
         allowedDays: maxAllowedStandby,
         countedDays: 0, // Will be set in the counting phase
+        precedingVoyageStartDate: voyage.startDate,
+        precedingVoyageEndDate: voyage.endDate,
       });
     } else {
       console.log(`[Standby Calculation] No standby days found after voyage ${i + 1}`);

@@ -226,9 +226,11 @@ export function installRemoteChartDetail(
     });
   }
 
+  // Harbour *dots* stay for chart detail, but OSM harbour *names* are
+  // hidden — they stacked on top of curated HTML city/port labels and
+  // produced repeated / off-position text along the coast.
   if (map.getLayer(HARBOUR_LABELS)) {
-    map.setPaintProperty(HARBOUR_LABELS, 'text-color', harbourText(theme));
-    map.setPaintProperty(HARBOUR_LABELS, 'text-halo-color', harbourHalo(theme));
+    map.setLayoutProperty(HARBOUR_LABELS, 'visibility', 'none');
   } else {
     map.addLayer({
       id: HARBOUR_LABELS,
@@ -243,22 +245,11 @@ export function installRemoteChartDetail(
         ['!=', ['get', 'name'], ''],
       ] as any,
       layout: {
+        visibility: 'none',
         'text-field': ['get', 'name'],
         'text-font': ['Noto Sans Regular'],
-        'text-size': [
-          'interpolate',
-          ['linear'],
-          ['zoom'],
-          8.5, 10,
-          12, 12,
-          14, 13,
-        ],
-        'text-offset': [0, 0.95],
-        'text-anchor': 'top',
-        'text-max-width': 8,
-        'text-padding': 2,
+        'text-size': 11,
         'text-optional': true,
-        'symbol-sort-key': ['coalesce', ['get', 'rank'], 99],
       },
       paint: {
         'text-color': harbourText(theme),

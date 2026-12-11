@@ -21,7 +21,12 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { useCalendarColorStyle } from '@/components/calendar-color-style-provider';
-import { calendarStandbyIndicatorColor, calendarStateSolid } from '@/lib/calendar-state-colors';
+import {
+  calendarStandbyIndicatorColor,
+  calendarStateSolid,
+  type CalendarAppearance,
+  type CalendarColorStyle,
+} from '@/lib/calendar-state-colors';
 import type { DailyStatus } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -68,10 +73,13 @@ export function buildMonthSummaryItems(opts: {
   includeOnLeave?: boolean;
   includePassage?: boolean;
   includeStandby?: boolean;
+  style?: CalendarColorStyle;
+  appearance?: CalendarAppearance;
 }): MonthSummaryItem[] {
   const includeOnLeave = opts.includeOnLeave !== false;
   const includePassage = opts.includePassage === true;
   const includeStandby = opts.includeStandby !== false;
+  const { style, appearance } = opts;
 
   const items: MonthSummaryItem[] = [];
   for (const value of DEFAULT_STATE_ORDER) {
@@ -82,7 +90,7 @@ export function buildMonthSummaryItems(opts: {
       label: meta.label,
       shortLabel: meta.shortLabel,
       count: opts.counts[value] || 0,
-      color: calendarStateSolid(value),
+      color: calendarStateSolid(value, style, appearance),
       Icon: meta.Icon,
     });
   }
@@ -92,7 +100,7 @@ export function buildMonthSummaryItems(opts: {
       label: 'Part of passage',
       shortLabel: 'Passage',
       count: opts.counts.passage || 0,
-      color: calendarStateSolid('underway'),
+      color: calendarStateSolid('underway', style, appearance),
       Icon: Ship,
     });
   }
@@ -102,7 +110,7 @@ export function buildMonthSummaryItems(opts: {
       label: 'Standby days',
       shortLabel: 'Standby',
       count: opts.counts.standby || 0,
-      color: calendarStandbyIndicatorColor(),
+      color: calendarStandbyIndicatorColor(style, appearance),
       Icon: Clock,
     });
   }
@@ -132,7 +140,7 @@ export function MonthStateSummary({
   className,
   title = 'Month summary',
 }: MonthStateSummaryProps) {
-  useCalendarColorStyle();
+  const { style, appearance } = useCalendarColorStyle();
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
   const isControlled = openControlled !== undefined;
   const open = isControlled ? openControlled : uncontrolledOpen;
@@ -140,6 +148,15 @@ export function MonthStateSummary({
   const setOpen = (next: boolean) => {
     if (!isControlled) setUncontrolledOpen(next);
     onOpenChange?.(next);
+  };
+
+  const colorForItem = (item: MonthSummaryItem): string => {
+    if (item.key === 'standby') return calendarStandbyIndicatorColor(style, appearance);
+    if (item.key === 'passage') return calendarStateSolid('underway', style, appearance);
+    if (item.key in STATE_META) {
+      return calendarStateSolid(item.key as DailyStatus, style, appearance);
+    }
+    return item.color;
   };
 
   return (
@@ -165,6 +182,7 @@ export function MonthStateSummary({
             <div className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
               {items.map((item) => {
                 const ItemIcon = item.Icon;
+                const color = colorForItem(item);
                 return (
                   <Tooltip key={item.key}>
                     <TooltipTrigger asChild>
@@ -172,7 +190,7 @@ export function MonthStateSummary({
                         <div className="flex min-w-0 items-center gap-1.5">
                           <ItemIcon
                             className="h-3.5 w-3.5 shrink-0"
-                            style={{ color: item.color }}
+                            style={{ color }}
                             aria-hidden
                           />
                           <span className="truncate text-xs text-muted-foreground">

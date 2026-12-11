@@ -5,6 +5,10 @@
  * closest curated port / reverse-geocoded town. Cells are keyed on a
  * ~0.1° grid so sailing the same coast again does not re-resolve or
  * stack duplicate labels.
+ *
+ * Curated MAJOR_CITIES are already drawn as static labels — discovery
+ * must never re-emit those names at track coordinates (that caused
+ * offshore / repeated “Palma”, “Antibes”, etc.).
  */
 
 import { MAJOR_CITIES } from './major-cities';
@@ -17,10 +21,16 @@ import {
 export const PLACE_CELL_DEG = 0.1;
 
 /** Sample along a long passage about every this many nautical miles. */
-const SAMPLE_EVERY_NM = 90;
+const SAMPLE_EVERY_NM = 120;
 
 /** Cap how many brand-new cells we ask the API to resolve per batch. */
 export const MAX_DISCOVER_PER_BATCH = 10;
+
+/**
+ * Same curated name within this distance collapses to one discovered label.
+ * Wider than a single approach so coastal repeats don't stack.
+ */
+export const PLACE_NAME_MERGE_NM = 80;
 
 export type DiscoveredPlaceKind = 'city' | 'town' | 'port';
 
@@ -109,6 +119,13 @@ export function collectTrackPlaceSamples(
   return [...byCell.values()];
 }
 
+/** True when `name` matches a curated MAJOR_CITIES entry (any location). */
+export function isCuratedPlaceName(name: string): boolean {
+  const needle = normalizePlaceName(name);
+  if (!needle) return false;
+  return MAJOR_CITIES.some((c) => normalizePlaceName(c.name) === needle);
+}
+
 /**
  * True when `name` is already covered by the static world city list
  * within `maxNm` of this sample (so we don't double-label Antibes etc.).
@@ -117,7 +134,7 @@ export function isCoveredByMajorCity(
   lat: number,
   lon: number,
   name: string,
-  maxNm = 12,
+  maxNm = CLOSE_MATCH_NM,
 ): boolean {
   const needle = normalizePlaceName(name);
   if (!needle) return false;
@@ -138,44 +155,86 @@ export function normalizePlaceName(name: string): string {
 }
 
 /**
- * Instant curated-port resolution (no network). Used client-side so
- * ports near track ends appear before the geocode round-trip finishes.
+ * Instant curated-port resolution (no network).
+ *
+ * Curated hubs are already drawn via MAJOR_CITIES — never invent a
+ * second pin on the track line (that caused offshore / repeated names).
  */
 export function resolveSampleFromCurated(
-  sample: TrackPlaceSample,
+  _sample: TrackPlaceSample,
 ): DiscoveredPlace | null {
-  const port = findNearestPort(sample.lat, sample.lon, {
-    maxDistanceNm: CLOSE_MATCH_NM,
-  });
-  if (!port) return null;
-  if (isCoveredByMajorCity(sample.lat, sample.lon, port.name)) return null;
-  return {
-    cellKey: sample.cellKey,
-    lat: sample.lat,
-    lon: sample.lon,
-    name: port.name,
-    kind: 'port',
-    portName: port.name,
-  };
+  return null;
 }
 
-/** Collapse places that share a name within `mergeNm` — keep first. */
+/**
+ * Prefer the better of two labels sharing a name (port over town;
+ * closer to a curated hub; otherwise first-seen).
+ */
+function preferPlace(a: DiscoveredPlace, b: DiscoveredPlace): DiscoveredPlace {
+  if (a.kind === 'port' && b.kind !== 'port') return a;
+  if (b.kind === 'port' && a.kind !== 'port') return b;
+  const hubA = findNearestPort(a.lat, a.lon, { maxDistanceNm: PLACE_NAME_MERGE_NM });
+  const hubB = findNearestPort(b.lat, b.lon, { maxDistanceNm: PLACE_NAME_MERGE_NM });
+  if (hubA && hubB) {
+    return hubA.distanceNm <= hubB.distanceNm ? a : b;
+  }
+  if (hubA) return a;
+  if (hubB) return b;
+  return a;
+}
+
+/**
+ * Collapse places that share a name within `mergeNm`.
+ * Also drops any name that already exists on the static MAJOR_CITIES layer.
+ */
 export function dedupeDiscoveredPlaces(
   places: DiscoveredPlace[],
-  mergeNm = 28,
+  mergeNm = PLACE_NAME_MERGE_NM,
 ): DiscoveredPlace[] {
   const out: DiscoveredPlace[] = [];
-  for (const p of places) {
-    const key = normalizePlaceName(p.name);
-    const dup = out.find(
+  for (const raw of places) {
+    if (!raw?.name || !Number.isFinite(raw.lat) || !Number.isFinite(raw.lon)) {
+      continue;
+    }
+    // Never mirror curated hubs — those pins live on MAJOR_CITIES.
+    if (isCuratedPlaceName(raw.name)) continue;
+    if (raw.portName && isCuratedPlaceName(raw.portName) && raw.kind === 'port') {
+      continue;
+    }
+
+    const key = normalizePlaceName(raw.name);
+    if (!key) continue;
+
+    const dupIdx = out.findIndex(
       (o) =>
         normalizePlaceName(o.name) === key &&
-        haversineNm(o.lat, o.lon, p.lat, p.lon) <= mergeNm,
+        haversineNm(o.lat, o.lon, raw.lat, raw.lon) <= mergeNm,
     );
-    if (dup) continue;
-    out.push(p);
+    if (dupIdx >= 0) {
+      out[dupIdx] = preferPlace(out[dupIdx]!, raw);
+      continue;
+    }
+
+    // Same name far away still collapses if it's clearly one place name
+    // (e.g. repeated coastal unlocks of the same town spelling).
+    const farDupIdx = out.findIndex((o) => normalizePlaceName(o.name) === key);
+    if (farDupIdx >= 0) {
+      out[farDupIdx] = preferPlace(out[farDupIdx]!, raw);
+      continue;
+    }
+
+    out.push(raw);
   }
   return out;
+}
+
+/**
+ * Final gate before drawing HTML markers — curated names + towns stripped.
+ */
+export function filterDiscoveredPlacesForDisplay(
+  places: DiscoveredPlace[],
+): DiscoveredPlace[] {
+  return dedupeDiscoveredPlaces(places).filter((p) => p.kind !== 'town');
 }
 
 const STORAGE_PREFIX = 'sj:passages-map:places:';
@@ -189,13 +248,15 @@ export function loadCachedDiscoveredPlaces(
     if (!raw) return [];
     const parsed = JSON.parse(raw) as DiscoveredPlace[];
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (p) =>
-        p &&
-        typeof p.cellKey === 'string' &&
-        typeof p.name === 'string' &&
-        Number.isFinite(p.lat) &&
-        Number.isFinite(p.lon),
+    return dedupeDiscoveredPlaces(
+      parsed.filter(
+        (p) =>
+          p &&
+          typeof p.cellKey === 'string' &&
+          typeof p.name === 'string' &&
+          Number.isFinite(p.lat) &&
+          Number.isFinite(p.lon),
+      ),
     );
   } catch {
     return [];

@@ -24,7 +24,8 @@ import { findMissingDays } from '@/lib/fill-missing-days';
 import { calculateVisaCompliance, detectVisaRules } from '@/lib/visa-compliance';
 import { cn } from '@/lib/utils';
 import { StatePill } from '@/components/state-pill';
-import { calendarStateSolid } from '@/lib/calendar-state-colors';
+import { useCalendarColorStyle } from '@/components/calendar-color-style-provider';
+import { calendarStateSolid, withCalendarStateColors } from '@/lib/calendar-state-colors';
 import { hasActiveSubscription, countsTowardPaidMrr, excludeTestingAccounts } from '@/supabase/database/subscription-helpers';
 import { getSubscriptionTierPricingMap } from '@/app/actions';
 import { lookupTierPriceGbp } from '@/lib/subscription-tier-pricing';
@@ -38,12 +39,12 @@ import {
 
 const CALCULATOR_POSITIONS = maritimePositionsByRank();
 
-const vesselStates: { value: DailyStatus; label: string; color: string, icon: LucideIcon }[] = [
-  { value: 'underway', label: 'Underway', color: calendarStateSolid('underway'), icon: Waves },
-  { value: 'at-anchor', label: 'At Anchor', color: calendarStateSolid('at-anchor'), icon: Anchor },
-  { value: 'in-port', label: 'Moored', color: calendarStateSolid('in-port'), icon: Building },
-  { value: 'on-leave', label: 'On Leave', color: calendarStateSolid('on-leave'), icon: LifeBuoy },
-  { value: 'in-yard', label: 'In Yard', color: calendarStateSolid('in-yard'), icon: Wrench },
+const vesselStateDefs: { value: DailyStatus; label: string; icon: LucideIcon }[] = [
+  { value: 'underway', label: 'Underway', icon: Waves },
+  { value: 'at-anchor', label: 'At Anchor', icon: Anchor },
+  { value: 'in-port', label: 'Moored', icon: Building },
+  { value: 'on-leave', label: 'On Leave', icon: LifeBuoy },
+  { value: 'in-yard', label: 'In Yard', icon: Wrench },
 ];
 
 /** Only count logs that fall within a vessel_assignment interval for that vessel (matches Vessel History). */
@@ -68,6 +69,12 @@ export default function DashboardPage() {
   const { user } = useUser();
   const { supabase } = useSupabase();
   const { toast } = useToast();
+  const { style: calendarColorStyle, appearance: calendarAppearance, colorRevision } =
+    useCalendarColorStyle();
+  const vesselStates = useMemo(
+    () => withCalendarStateColors(vesselStateDefs, calendarColorStyle, calendarAppearance),
+    [calendarAppearance, calendarColorStyle, colorRevision],
+  );
 
   const [selectedYear, setSelectedYear] = useState('all');
   const [selectedVessel, setSelectedVessel] = useState('all');

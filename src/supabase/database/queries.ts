@@ -13,6 +13,7 @@ function scheduleCrewOnboardSync(
   supabase: SupabaseClient,
   userId: string,
   vesselId: string,
+  dateIso?: string | null,
 ) {
   if (typeof window === 'undefined') return;
   void supabase.auth.getSession().then(({ data }) => {
@@ -20,6 +21,7 @@ function scheduleCrewOnboardSync(
     requestCrewOnboardSync({
       vesselId,
       accessToken: data.session?.access_token,
+      dateIso: dateIso ?? null,
     });
   });
 }
@@ -393,7 +395,7 @@ export async function updateDailyStateLogState(
 
   if (error) throw error;
   requestActivityRailRefresh();
-  scheduleCrewOnboardSync(supabase, userId, vesselId);
+  scheduleCrewOnboardSync(supabase, userId, vesselId, date);
 
   return {
     id: data.id,
@@ -437,7 +439,7 @@ export async function upsertStateLog(
 
   if (error) throw error;
   requestActivityRailRefresh();
-  scheduleCrewOnboardSync(supabase, userId, vesselId);
+  scheduleCrewOnboardSync(supabase, userId, vesselId, date);
 
   return {
     id: data.id,
@@ -485,7 +487,17 @@ export async function updateStateLogsBatch(
 
   if (error) throw error;
   requestActivityRailRefresh();
-  scheduleCrewOnboardSync(supabase, userId, vesselId);
+  // Only mirror the onboard toggle when today's cell was in this batch.
+  const now = new Date();
+  const utcToday = now.toISOString().slice(0, 10);
+  const localToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const syncDate =
+    logs.find((log) => log.date === localToday)?.date ??
+    logs.find((log) => log.date === utcToday)?.date ??
+    null;
+  if (syncDate) {
+    scheduleCrewOnboardSync(supabase, userId, vesselId, syncDate);
+  }
 }
 
 /**

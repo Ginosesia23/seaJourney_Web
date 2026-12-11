@@ -34,6 +34,8 @@ export const ROUND_TRIP_MAX_NM = 2;
 
 export type NearestPortMatch = {
   name: string;
+  lat: number;
+  lon: number;
   distanceNm: number;
   tier: 1 | 2 | 3;
   country?: string;
@@ -73,6 +75,8 @@ export function findNearestPort(
   if (!best || bestDist > max) return null;
   return {
     name: best.name,
+    lat: best.lat,
+    lon: best.lon,
     distanceNm: bestDist,
     tier: best.tier,
     country: best.country,

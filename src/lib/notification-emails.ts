@@ -380,7 +380,7 @@ export async function sendTestimonialDecisionEmail(
     ? `Testimonial approved – ${vesselName}`
     : `Testimonial rejected – ${vesselName}`;
   const ctaLabel = 'Open testimonials';
-  const ctaHref = `${SITE_URL}/dashboard/career-documents?tab=testimonials`;
+  const ctaHref = `${SITE_URL}/dashboard/career-documents?tab=request`;
 
   const captainLine = captainName?.trim()
     ? `<div style="margin-bottom:6px;"><strong>Captain:</strong> ${escapeHtml(captainName.trim())}</div>`
@@ -463,7 +463,7 @@ const CREW_DOCUMENT_KIND_META: Record<
     heading: 'Sea service document ready',
     subjectPrefix: 'Document generated',
     ctaLabel: 'Open career documents',
-    ctaPath: '/dashboard/career-documents?tab=testimonials',
+    ctaPath: '/dashboard/career-documents?tab=request',
   },
   nav_watch: {
     heading: 'Nav Watch application generated',
@@ -487,7 +487,7 @@ const CREW_DOCUMENT_KIND_META: Record<
     heading: 'Document added to your records',
     subjectPrefix: 'Document added',
     ctaLabel: 'Open career documents',
-    ctaPath: '/dashboard/career-documents?tab=archive',
+    ctaPath: '/dashboard/career-documents?tab=papers',
   },
 };
 

@@ -30,6 +30,7 @@ import {
   UserCog,
   UserSearch,
   ShieldCheck,
+  Mail,
   Megaphone,
   MessagesSquare,
   Crosshair,
@@ -157,6 +158,7 @@ const adminNavGroups: NavGroup[] = [
     items: [
       { href: "/dashboard/vessels", label: "Vessels", icon: Ship, disabled: false },
       { href: "/dashboard/crew", label: "Crew", icon: Users, disabled: false },
+      { href: "/dashboard/fleet-crew-calendar", label: "Fleet calendar", icon: CalendarDays, requiredRole: "admin", disabled: false },
     ],
   },
   {
@@ -185,6 +187,7 @@ const adminNavGroups: NavGroup[] = [
       { href: "/dashboard/career-milestones", label: "Career milestones", icon: Target, requiredRole: "admin", disabled: false },
       { href: "/dashboard/application-templates", label: "Apply templates", icon: ClipboardList, requiredRole: "admin", disabled: false },
       { href: "/dashboard/admin-messages", label: "Broadcasts", icon: MessagesSquare, requiredRole: "admin", disabled: false },
+      { href: "/dashboard/admin-email", label: "Email", icon: Mail, requiredRole: "admin", disabled: false },
       { href: "/dashboard/pdf-coordinate-tool", label: "PDF coordinates", icon: Crosshair, requiredRole: "admin", disabled: false },
     ],
   },
@@ -275,7 +278,7 @@ const navGroups: NavGroup[] = [
       { href: "/dashboard/crew-calendar", label: "Crew calendar", icon: CalendarDays, requiredRole: "vessel", disabled: false, hideForRoles: ['captain'] },
       { href: "/dashboard/crew-roles", label: "Assign roles", icon: UserCog, requiredRole: "vessel", disabled: true, hideForRoles: ['captain'] },
       { href: "/dashboard/requests", label: "Sea-time requests", icon: ClipboardList, requiredRole: "captain", disabled: false },
-      { href: "/dashboard/crew-rotation", label: "Onboard crew", icon: RefreshCw, requiredRole: "vessel", disabled: true, hideForRoles: ['captain'], featureFlag: 'crew_rotation' },
+      { href: "/dashboard/crew-rotation", label: "Leave planner", icon: RefreshCw, requiredRole: "vessel", disabled: false, hideForRoles: ['captain'], featureFlag: 'crew_rotation' },
     ]
   },
   {
@@ -320,6 +323,7 @@ const navGroups: NavGroup[] = [
       { href: "/dashboard/application-templates", label: "Apply templates", icon: ClipboardList, requiredRole: "admin", disabled: false },
       { href: "/dashboard/career-milestones", label: "Career milestones", icon: Award, requiredRole: "admin", disabled: false },
       { href: "/dashboard/admin-messages", label: "Broadcasts", icon: MessagesSquare, requiredRole: "admin", disabled: false },
+      { href: "/dashboard/admin-email", label: "Email", icon: Mail, requiredRole: "admin", disabled: false },
       { href: "/dashboard/pdf-coordinate-tool", label: "PDF coordinates", icon: Crosshair, requiredRole: "admin", disabled: false },
     ]
   },

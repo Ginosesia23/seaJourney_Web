@@ -165,7 +165,7 @@ function resolveSeaTimeSummary(
       href:
         source === 'tracked'
           ? '/dashboard/export'
-          : '/dashboard/career-documents?tab=testimonials',
+          : '/dashboard/career-documents?tab=request',
     };
   }
 

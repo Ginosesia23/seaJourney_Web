@@ -5,6 +5,7 @@ import { Check } from 'lucide-react';
 import { useCalendarColorStyle } from '@/components/calendar-color-style-provider';
 import { cn } from '@/lib/utils';
 import {
+  calendarStateOutlineColor,
   calendarStatePalette,
   type CalendarAppearance,
   type CalendarColorStyle,
@@ -19,12 +20,13 @@ const PRESETS: Array<{
   {
     id: 'dark',
     title: 'Dark squares',
-    description: 'Saturated fills with white numbers. Default.',
+    description: 'Saturated fills with white numbers. Same in light and dark theme.',
   },
   {
     id: 'light',
     title: 'Light squares',
-    description: 'Pale fills with colored numbers. Deepens in dark mode.',
+    description:
+      'Pale fills with a slightly darker state-colored outline in light theme; deeper tinted fills in dark theme.',
   },
 ];
 
@@ -53,6 +55,8 @@ function MiniPreview({
     >
       {PREVIEW_STATES.map((state) => {
         const swatch = palette[state];
+        const lightOutline = style === 'light' && appearance === 'light';
+        const outlineColor = calendarStateOutlineColor(state, style, appearance);
         return (
           <div
             key={`${appearance}-${state}`}
@@ -60,7 +64,10 @@ function MiniPreview({
             style={{
               backgroundColor: swatch.fill,
               color: swatch.text,
-              boxShadow: state === 'underway' ? `inset 0 0 0 1.5px ${swatch.today}` : undefined,
+              boxShadow:
+                lightOutline || state === 'underway'
+                  ? `inset 0 0 0 ${state === 'underway' ? 2 : 1.5}px ${outlineColor}`
+                  : undefined,
             }}
           >
             {state === 'underway' ? 12 : state === 'at-anchor' ? 13 : state === 'in-port' ? 14 : state === 'in-yard' ? 15 : 16}

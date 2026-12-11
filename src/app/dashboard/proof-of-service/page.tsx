@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 
 /**
- * Legacy /dashboard/proof-of-service → Career documents (Proof tab).
+ * Legacy /dashboard/proof-of-service → Career documents → My papers (proof filter).
  */
 export default function ProofOfServiceRedirectPage() {
   const router = useRouter();

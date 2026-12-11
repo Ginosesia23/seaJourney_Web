@@ -23,10 +23,10 @@ import { addDays, addMonths, addWeeks, differenceInDays, format, parseISO, start
 import type { CrewRotation, RotationUnit } from './types';
 
 /**
- * Rotation / leave planner is parked. It was overwriting the onboard
- * toggle. Set this back to true when we resume the feature.
+ * Rotation / leave planner for vessel accounts.
+ * When false, the feature flag is forced off and sync APIs no-op.
  */
-export const CREW_ROTATION_PLANNER_ENABLED = false;
+export const CREW_ROTATION_PLANNER_ENABLED = true;
 
 /** Schema shape used by server-side code that reads from the DB directly
  *  (snake_case columns). Keep in sync with the `crew_rotations` table. */
@@ -271,6 +271,31 @@ export function buildLeaveDatesByUser(
     }
   }
   return map;
+}
+
+/**
+ * First and last calendar day of each contiguous leave stretch.
+ * Overlapping / back-to-back leave periods are merged first so we never
+ * put travel days in the middle of a continuous leave block.
+ */
+export function edgeDatesFromContiguousDaySet(dates: Set<string>): Set<string> {
+  if (dates.size === 0) return new Set();
+  const sorted = Array.from(dates).sort();
+  const edges = new Set<string>();
+  let stretchStart = sorted[0];
+  let prev = sorted[0];
+  for (let i = 1; i <= sorted.length; i++) {
+    const cur = sorted[i];
+    const expectedNext = format(addDays(parseISO(prev), 1), 'yyyy-MM-dd');
+    const broken = !cur || cur !== expectedNext;
+    if (broken) {
+      edges.add(stretchStart);
+      edges.add(prev);
+      if (cur) stretchStart = cur;
+    }
+    if (cur) prev = cur;
+  }
+  return edges;
 }
 
 /** Build a per-crew set of YYYY-MM-DD keys for days recorded as

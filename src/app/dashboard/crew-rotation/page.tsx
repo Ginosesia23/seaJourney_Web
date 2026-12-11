@@ -31,7 +31,15 @@ import {
 import { useSupabase, useUser } from '@/supabase';
 import { useDoc } from '@/supabase/database';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
+import { useCalendarColorStyle } from '@/components/calendar-color-style-provider';
 import { VesselPremiumFeatureGate } from '@/components/dashboard/vessel-premium-feature-gate';
+import {
+  calendarStateFill,
+  calendarStateOutlineColor,
+  calendarStateSolid,
+  calendarStateSwatch,
+  calendarStateUsesDarkOutline,
+} from '@/lib/calendar-state-colors';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -70,14 +78,27 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
 import { MiniStatTile } from '@/components/dashboard/mini-stat-tile';
 
 import type { CrewRotation, RotationUnit } from '@/lib/types';
 import {
+  buildLeaveDatesByUser,
   buildOffBoardDatesByUser,
   buildOwedDatesByUser,
+  edgeDatesFromContiguousDaySet,
   computeCrewOnboardSummary,
   CREW_ROTATION_PLANNER_ENABLED,
   formatRotationShort,
@@ -132,6 +153,10 @@ interface TimelineGridProps {
   offBoardDatesByUser: Map<string, Set<string>>;
   /** Days recorded as owed to the vessel (override while rotation ON). */
   owedDatesByUser: Map<string, Set<string>>;
+  /** Manually marked travel days. */
+  travelDatesByUser: Map<string, Set<string>>;
+  /** All planned leave dates (crew leave periods) — used for L + travel edges. */
+  leaveDatesByUser: Map<string, Set<string>>;
   rangeStart:        Date;
   rangeEnd:          Date;
   /** Increments to force a re-centre on today even when the year
@@ -140,6 +165,7 @@ interface TimelineGridProps {
   recenterToken:     number;
   onEditCrew:        (crewUserId: string | null) => void;
   onAdjustEndDate:   (crewUserId: string, newEndDate: string | null) => void;
+  onToggleTravelDay: (crewUserId: string, dateKey: string, currentlyTravel: boolean) => void;
 }
 
 // Build the list of days in the range (inclusive rangeStart, exclusive rangeEnd)
@@ -158,7 +184,7 @@ function buildDayList(rangeStart: Date, rangeEnd: Date): Date[] {
 function buildMonthGroups(days: Date[]): Array<{ label: string; count: number }> {
   const groups: Array<{ label: string; count: number }> = [];
   for (const day of days) {
-    const label = format(day, 'MMM yyyy');
+    const label = format(day, 'MMM');
     if (groups.length === 0 || groups[groups.length - 1].label !== label) {
       groups.push({ label, count: 1 });
     } else {
@@ -168,137 +194,143 @@ function buildMonthGroups(days: Date[]): Array<{ label: string; count: number }>
   return groups;
 }
 
+/** Slightly narrower than the crew calendar; still near-square swatches. */
+const TIMELINE_CELL_W = 22;
+const TIMELINE_CELL_H = 24;
+const TIMELINE_NAME_W = 168;
+
+type TimelineCellKind =
+  | 'empty'
+  | 'before'
+  | 'travel'
+  | 'on'
+  | 'leave'
+  | 'owed'
+  | 'none';
+
+const TIMELINE_OWED_FILL = '#FDE68A';
+const TIMELINE_OWED_TEXT = '#92400E';
+const TIMELINE_OWED_SOLID = '#D97706';
+
+function timelineCellStyle(kind: TimelineCellKind): {
+  fill: React.CSSProperties;
+  letter: string | null;
+  letterColor: string;
+  outline: string;
+  /** Always show a dark ring for pale light-square fills on light UI. */
+  alwaysOutline: boolean;
+  label: string;
+} {
+  const darkOutline = calendarStateUsesDarkOutline();
+  switch (kind) {
+    case 'on': {
+      const swatch = calendarStateSwatch('in-port');
+      return {
+        fill: { backgroundColor: calendarStateFill('in-port') },
+        letter: 'O',
+        letterColor: swatch?.text ?? calendarStateSolid('in-port'),
+        outline: calendarStateOutlineColor('in-port'),
+        alwaysOutline: darkOutline,
+        label: 'On board',
+      };
+    }
+    case 'leave': {
+      const swatch = calendarStateSwatch('on-leave');
+      return {
+        fill: { backgroundColor: calendarStateFill('on-leave') },
+        letter: 'L',
+        letterColor: swatch?.text ?? calendarStateSolid('on-leave'),
+        outline: calendarStateOutlineColor('on-leave'),
+        alwaysOutline: darkOutline,
+        label: 'On leave',
+      };
+    }
+    case 'travel': {
+      const swatch = calendarStateSwatch('underway');
+      return {
+        fill: { backgroundColor: calendarStateFill('underway') },
+        letter: 'T',
+        letterColor: swatch?.text ?? calendarStateSolid('underway'),
+        outline: calendarStateOutlineColor('underway'),
+        alwaysOutline: darkOutline,
+        label: 'Travel day',
+      };
+    }
+    case 'owed':
+      return {
+        fill: { backgroundColor: TIMELINE_OWED_FILL },
+        letter: 'D',
+        letterColor: TIMELINE_OWED_TEXT,
+        outline: TIMELINE_OWED_SOLID,
+        alwaysOutline: false,
+        label: 'Days owed',
+      };
+    default:
+      return {
+        fill: { backgroundColor: 'transparent' },
+        letter: null,
+        letterColor: 'transparent',
+        outline: 'hsl(var(--primary))',
+        alwaysOutline: false,
+        label:
+          kind === 'before'
+            ? 'Not yet on vessel'
+            : kind === 'none'
+              ? 'No rotation'
+              : 'No status',
+      };
+  }
+}
+
 function TimelineGrid({
   crewMembers,
   rotations,
   defaultRotation,
   offBoardDatesByUser,
   owedDatesByUser,
+  travelDatesByUser,
+  leaveDatesByUser,
   rangeStart,
   rangeEnd,
   recenterToken,
   onEditCrew,
   onAdjustEndDate,
+  onToggleTravelDay,
 }: TimelineGridProps) {
-  const [tooltip, setTooltip] = useState<{
-    crewIdx: number;
-    dayIdx: number;
-    date: Date;
-    status: 'on' | 'off' | 'not-started' | 'none';
-  } | null>(null);
-
-  // Clicked cell for the end-date popover
+  useCalendarColorStyle();
   const [clickedCell, setClickedCell] = useState<{
     crewUserId: string;
     date: Date;
     hasRotation: boolean;
     currentEndDate: string | null;
   } | null>(null);
-
-  // Close popover on Escape
-  React.useEffect(() => {
-    if (!clickedCell) return;
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') setClickedCell(null); };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [clickedCell]);
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
   const today = startOfDay(new Date());
-  const days  = buildDayList(rangeStart, rangeEnd);
-  const monthGroups = buildMonthGroups(days);
-
-  // Cap display at 366 days (full leap year)
+  const days = buildDayList(rangeStart, rangeEnd);
   const displayDays = days.slice(0, 366);
+  const monthGroups = buildMonthGroups(displayDays);
+  const cellW = TIMELINE_CELL_W;
+  const cellH = TIMELINE_CELL_H;
+  const NAME_W = TIMELINE_NAME_W;
 
-  // Fixed sizing for the year view: day cells wide enough for day
-  // numbers in the header row, with slightly taller rows for readability.
-  const cellW = 16;
-  const cellH = 35;
-  const showWeekday      = false;
-  const showDayNumberAll = true;
-  const showDayNumberSparse = false;
-
-  // Width of the sticky name column — just enough for a name and
-  // a short position underneath.
-  const NAME_W = 160;
-
-  // ---- Theme-aware palette ----------------------------------------
-  // The previous palette used a very dark navy for "on board" that
-  // disappeared against the dark-mode background. We pick brighter,
-  // higher-contrast variants in dark mode while keeping the same
-  // hues, and bump stripe opacity so off-board / override-off cells
-  // read clearly without overwhelming the grid.
-  const [isDark, setIsDark] = useState<boolean>(false);
-  React.useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const root = document.documentElement;
-    const update = () => setIsDark(root.classList.contains('dark'));
-    update();
-    const obs = new MutationObserver(update);
-    obs.observe(root, { attributes: true, attributeFilter: ['class'] });
-    return () => obs.disconnect();
-  }, []);
-
-  const palette = isDark
-    ? {
-        onBg: '#3b82f6',             // blue-500 — pops on dark bg
-        joinBg: '#22c55e',           // green-500
-        offBg: 'rgba(248,113,113,0.18)',
-        offStripe: 'rgba(248,113,113,0.45)',
-        overrideOnBg: '#fb923c',     // orange-400 — slightly lighter
-        overrideOffBg: 'rgba(251,146,60,0.20)',
-        overrideOffStripe: 'rgba(251,146,60,0.55)',
-        owedBg: '#ca8a04',
-        owedStripe: 'rgba(254,243,199,0.55)',
-      }
-    : {
-        onBg: '#193656',             // navy — original
-        joinBg: '#16a34a',           // emerald-600
-        offBg: 'rgba(239,68,68,0.10)',
-        offStripe: 'rgba(239,68,68,0.30)',
-        overrideOnBg: '#f97316',     // orange-500
-        overrideOffBg: 'rgba(249,115,22,0.12)',
-        overrideOffStripe: 'rgba(249,115,22,0.40)',
-        owedBg: '#eab308',
-        owedStripe: 'rgba(120,53,15,0.35)',
-      };
-
-  // Scroll container ref — used to centre today on mount / year change.
-  // Hydration of the timeline (resolving widths for ~365 cells) can lag
-  // the first paint by a frame, so we run the centring inside a
-  // requestAnimationFrame after a layout effect — that way the user
-  // never sees the timeline at scrollLeft=0 briefly. The user is then
-  // free to scroll to either end of the year; we only re-centre when
-  // the year changes or the caller bumps `recenterToken`.
   const scrollRef = React.useRef<HTMLDivElement>(null);
 
   React.useLayoutEffect(() => {
     if (!scrollRef.current) return;
-
     const run = () => {
       const el = scrollRef.current;
       if (!el) return;
       const todayIdx = displayDays.findIndex((d) => d.getTime() === today.getTime());
-
       if (todayIdx < 0) {
-        // Today is outside the visible year — start at the beginning
-        // so the manager can manually scroll forwards or back.
         el.scrollLeft = 0;
         return;
       }
-      // Centre today within the area visible to the right of the
-      // sticky name column. Clamp so the start and end of the year
-      // remain reachable by manual scrolling.
       const visibleW = Math.max(0, el.clientWidth - NAME_W);
-      const cellCenterFromContentStart = todayIdx * cellW + cellW / 2;
-      const desired = cellCenterFromContentStart - visibleW / 2;
+      const desired = todayIdx * cellW + cellW / 2 - visibleW / 2;
       const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
       el.scrollLeft = Math.max(0, Math.min(desired, maxScroll));
     };
-
-    // rAF + a second frame in case fonts/borders re-layout briefly
-    // after mount. Without this the inner scrollWidth can be wrong
-    // on the very first paint, and today ends up flush-left.
     let id2 = 0;
     const id1 = requestAnimationFrame(() => {
       id2 = requestAnimationFrame(run);
@@ -307,422 +339,447 @@ function TimelineGrid({
       cancelAnimationFrame(id1);
       if (id2) cancelAnimationFrame(id2);
     };
-  // Re-run whenever the year changes, cell sizing changes, or the
-  // caller bumps the recenter token (e.g. clicking "Today" while
-  // already on the current year).
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rangeStart.getTime(), cellW, recenterToken]);
 
   return (
     <>
-    <div ref={scrollRef} className="max-w-full min-w-0 overflow-x-auto rounded-lg border border-border">
-      <div style={{ minWidth: `${NAME_W + displayDays.length * cellW + 80}px` }}>
-
-        {/* ── Month header band ── */}
-        <div className="flex border-b border-border bg-muted/40">
-          {/* Sticky name label */}
-          <div
-            className="shrink-0 sticky left-0 z-20 border-r border-border flex items-end pb-1 px-3 bg-[hsl(var(--muted))]"
-            style={{ width: NAME_W }}
-          >
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Crew</span>
-          </div>
-          {/* Month spans */}
-          <div className="flex">
-            {monthGroups.map((g, i) => {
-              const groupDays = Math.min(g.count, displayDays.length - monthGroups.slice(0, i).reduce((s, m) => s + m.count, 0));
-              if (groupDays <= 0) return null;
-              return (
-                <div
-                  key={i}
-                  style={{ width: `${groupDays * cellW}px`, minWidth: `${groupDays * cellW}px` }}
-                  className={[
-                    'py-1.5 px-2 text-[11px] font-semibold text-foreground shrink-0 truncate',
-                    i > 0 ? 'border-l border-border' : '',
-                  ].join(' ')}
-                >
-                  {g.label}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* ── Day-of-week + day-number header ──
-            Density adapts to cell width: in 1m / 3m views we show the
-            weekday letter and every day number; at 6m we only show day
-            numbers on every 7th day; at 12m we only flag month starts. */}
-        <div className="flex border-b border-border bg-muted/20">
-          {/* Sticky spacer */}
-          <div
-            className="shrink-0 sticky left-0 z-20 border-r border-border bg-[hsl(var(--muted))]"
-            style={{ width: NAME_W }}
-          />
-          {/* Day headers */}
-          <div className="flex">
-            {displayDays.map((day, di) => {
-              const isToday    = day.getTime() === today.getTime();
-              const isWeekend  = day.getDay() === 0 || day.getDay() === 6;
-              const isMonStart = day.getDate() === 1;
-              // What to show as the day number:
-              //  - all days when cells are wide,
-              //  - every 7th + month start when medium,
-              //  - just month start when very narrow.
-              const dayNumberVisible = showDayNumberAll
-                ? true
-                : showDayNumberSparse
-                  ? (day.getDate() === 1 || day.getDate() % 7 === 0)
-                  : isMonStart;
-
-              return (
-                <div
-                  key={di}
-                  style={{ width: `${cellW}px`, minWidth: `${cellW}px` }}
-                  className={[
-                    'flex flex-col items-center justify-center py-1 shrink-0 select-none',
-                    isMonStart && di > 0 ? 'border-l border-border' : 'border-l border-border/30',
-                    isWeekend ? 'bg-muted/30' : '',
-                    isToday ? 'bg-primary/10' : '',
-                  ].join(' ')}
-                >
-                  {showWeekday && (
-                    <span className={[
-                      'text-[9px] uppercase font-medium leading-none',
-                      isToday ? 'text-primary' : 'text-muted-foreground/60',
-                    ].join(' ')}>
-                      {format(day, 'EEE')[0]}
-                    </span>
-                  )}
-                  {dayNumberVisible ? (
-                    <span className={[
-                      'tabular-nums font-semibold leading-none',
-                      showWeekday ? 'mt-0.5' : '',
-                      isToday
-                        ? 'text-primary font-bold text-[10px]'
-                        : isWeekend
-                        ? 'text-muted-foreground/70 text-[10px]'
-                        : 'text-foreground/80 text-[10px]',
-                    ].join(' ')}>
-                      {format(day, 'd')}
-                    </span>
-                  ) : (
-                    // Tiny tick to keep the bar visually balanced when
-                    // most days have no number.
-                    <span className="h-1 w-px bg-border/60" />
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* ── Crew rows ── */}
-        {/* `relative` so we can render a continuous "today" line
-            spanning every row as an absolutely-positioned overlay. */}
-        <div className="divide-y divide-border relative">
-          {/* Today line — only when today falls within the visible range. */}
-          {(() => {
-            const todayIdx = displayDays.findIndex((d) => d.getTime() === today.getTime());
-            if (todayIdx < 0) return null;
-            return (
+      <TooltipProvider delayDuration={150}>
+        <div
+          ref={scrollRef}
+          className="scrollbar-hide max-w-full min-w-0 overflow-x-auto rounded-[14px] border border-border/80 bg-card/40"
+        >
+          <div style={{ minWidth: `${NAME_W + displayDays.length * cellW + 24}px` }}>
+            {/* Month band */}
+            <div className="flex border-b border-border/70 bg-muted/40">
               <div
-                aria-hidden
-                className="pointer-events-none absolute top-0 bottom-0 z-20"
-                style={{
-                  left: NAME_W + todayIdx * cellW + cellW / 2 - 1,
-                  width: 2,
-                  background: 'linear-gradient(to bottom, hsl(var(--primary)) 0%, hsl(var(--primary) / 0.4) 100%)',
-                  boxShadow: '0 0 0 1px hsl(var(--primary) / 0.15)',
-                }}
-              />
-            );
-          })()}
-
-          {crewMembers.map((cm, crewIdx) => {
-            const override  = rotations.find(r => r.crewUserId === cm.userId);
-            const effective = override ?? defaultRotation;
-            const hasCustom = !!override;
-
-            // Pre-compute status for every day
-            const dayStatuses: Array<'on' | 'off' | 'not-started' | 'none'> = displayDays.map(day =>
-              effective ? getRotationStatus(effective, day) : 'none',
-            );
-
-            // ---- Manual sign-off / days owed --------------------------------
-            // Sync metadata only — not shown on the timeline grid.
-            const recordedOffDates = offBoardDatesByUser.get(cm.userId);
-            const owedDates = owedDatesByUser.get(cm.userId);
-            const todayKey = format(today, 'yyyy-MM-dd');
-            const hasActiveOwed = !!owedDates?.has(todayKey);
-            const assignmentStart = cm.startDate
-              ? startOfDay(parseISO(cm.startDate))
-              : null;
-
-            return (
-              <div key={cm.userId} className="flex items-stretch group">
-                {/* Name column — sticky */}
-                <div
-                  className="shrink-0 sticky left-0 z-10 border-r border-border flex items-center justify-between px-3 gap-2 transition-colors bg-[hsl(var(--card))] group-hover:bg-[hsl(var(--muted))]"
-                  style={{ width: NAME_W, minHeight: cellH }}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <p className="text-[13px] font-medium truncate leading-tight">{cm.displayName}</p>
-                      {cm.onboard && !hasActiveOwed && (
-                        <span
-                          className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0"
-                          title="On board"
-                        />
-                      )}
-                      {hasActiveOwed && (
-                        <span
-                          className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0"
-                          title="Days owed to vessel"
-                        />
-                      )}
-                      {!cm.onboard && !hasActiveOwed && (
-                        <span
-                          className="h-1.5 w-1.5 rounded-full bg-red-500/70 shrink-0"
-                          title="Off board"
-                        />
-                      )}
-                    </div>
-                    {cm.position && (
-                      <p className="text-[10px] text-muted-foreground truncate leading-tight">{cm.position}</p>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onEditCrew(cm.userId)}
-                    className="shrink-0 text-[10px] font-medium text-muted-foreground hover:text-foreground transition-colors opacity-0 group-hover:opacity-100"
-                    title={hasCustom ? 'Edit rotation' : 'Set rotation'}
-                  >
-                    {hasCustom ? 'Edit ★' : 'Set'}
-                  </button>
-                </div>
-
-                {/* Day cells */}
-                <div className="flex">
-                  {displayDays.map((day, di) => {
-                    const status      = dayStatuses[di];
-                    const dateKey     = format(day, 'yyyy-MM-dd');
-                    const isToday     = day.getTime() === today.getTime();
-                    const isMonStart  = day.getDate() === 1;
-                    const isHovered   = tooltip?.crewIdx === crewIdx && tooltip?.dayIdx === di;
-                    const isClicked   = clickedCell?.crewUserId === cm.userId && clickedCell?.date.getTime() === day.getTime();
-                    const isJoinDay   = !!assignmentStart && day.getTime() === assignmentStart.getTime();
-                    const isBeforeAssignment = assignmentStart ? day < assignmentStart : false;
-                    // Recorded sign-off days persist on the timeline even
-                    // after the crew member is toggled back on-board.
-                    const isRecordedOff = !!recordedOffDates?.has(dateKey);
-                    // Days owed to the vessel — rotation said ON but the
-                    // crew member was manually signed off.
-                    const isOwedDay = !isBeforeAssignment && !!owedDates?.has(dateKey);
-                    // Signed off the boat (not counted as days owed).
-                    const isOffBoardDay =
-                      !isBeforeAssignment &&
-                      !isOwedDay &&
-                      (isRecordedOff || status === 'off' || (!cm.onboard && day.getTime() === today.getTime()));
-
-                    let cellStyle: React.CSSProperties = {};
-                    if (isBeforeAssignment) {
-                      // Not on the vessel yet — leave uncoloured.
-                      cellStyle = {};
-                    } else if (isJoinDay) {
-                      cellStyle = { backgroundColor: palette.joinBg, opacity: isHovered || isClicked ? 1 : 0.95 };
-                    } else if (isOwedDay) {
-                      cellStyle = {
-                        backgroundColor: palette.owedBg,
-                        backgroundImage:
-                          `repeating-linear-gradient(-45deg, transparent, transparent 2px, ${palette.owedStripe} 2px, ${palette.owedStripe} 5px)`,
-                        opacity: isHovered || isClicked ? 1 : 0.95,
-                      };
-                    } else if (isOffBoardDay) {
-                      cellStyle = {
-                        backgroundColor: palette.offBg,
-                        backgroundImage: `repeating-linear-gradient(45deg, transparent, transparent 3px, ${palette.offStripe} 3px, ${palette.offStripe} 6px)`,
-                        opacity: isHovered || isClicked ? 1 : 0.95,
-                      };
-                    } else if (status === 'on') {
-                      cellStyle = { backgroundColor: palette.onBg, opacity: isHovered || isClicked ? 1 : 0.9 };
-                    }
-
-                    return (
-                      <div
-                        key={di}
-                        style={{
-                          width: `${cellW}px`,
-                          minWidth: `${cellW}px`,
-                          minHeight: `${cellH}px`,
-                          ...cellStyle,
-                        }}
-                        className={[
-                          'relative shrink-0',
-                          effective ? 'cursor-pointer' : 'cursor-default',
-                          (status === 'none' || status === 'not-started' || isBeforeAssignment) ? 'bg-muted/30' : '',
-                          isMonStart && di > 0 ? 'border-l border-border' : 'border-l border-border/50',
-                        ].join(' ')}
-                        onMouseEnter={() => { if (!clickedCell) setTooltip({ crewIdx, dayIdx: di, date: day, status }); }}
-                        onMouseLeave={() => { if (!clickedCell) setTooltip(null); }}
-                        onClick={() => {
-                          if (!effective) return;
-                          setTooltip(null);
-                          setClickedCell(prev =>
-                            prev?.crewUserId === cm.userId && prev?.date.getTime() === day.getTime()
-                              ? null
-                              : { crewUserId: cm.userId, date: day, hasRotation: true, currentEndDate: effective.endDate ?? null }
-                          );
-                        }}
-                      >
-                        {/* End-date adjustment popover */}
-                        {isClicked && (
-                          <div
-                            className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-40"
-                            onClick={e => e.stopPropagation()}
-                          >
-                            <div className="whitespace-nowrap rounded-md bg-popover border border-border shadow-lg px-3 py-2 text-[11px] leading-snug min-w-[180px]">
-                              <p className="font-semibold text-foreground mb-1">{format(day, 'EEE, d MMM yyyy')}</p>
-                              <p className="text-muted-foreground text-[10px] mb-1">
-                                {effective!.endDate
-                                  ? `Current sign-off: ${format(parseISO(effective!.endDate), 'd MMM yyyy')}`
-                                  : 'Sign-off date not set (full rotation)'}
-                              </p>
-                              {!hasCustom && (
-                                <p className="text-amber-600 dark:text-amber-400 text-[10px] mb-2">
-                                  Uses vessel default — a personal override will be created.
-                                </p>
-                              )}
-                              <div className="flex flex-col gap-1">
-                                <button
-                                  type="button"
-                                  className="w-full text-left rounded px-2 py-1 text-[11px] font-medium bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
-                                  onClick={() => {
-                                    onAdjustEndDate(cm.userId, format(day, 'yyyy-MM-dd'));
-                                    setClickedCell(null);
-                                  }}
-                                >
-                                  Set sign-off to this day
-                                </button>
-                                {effective!.endDate && (
-                                  <button
-                                    type="button"
-                                    className="w-full text-left rounded px-2 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted transition-colors"
-                                    onClick={() => {
-                                      onAdjustEndDate(cm.userId, null);
-                                      setClickedCell(null);
-                                    }}
-                                  >
-                                    Clear sign-off (full rotation cycle)
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  className="w-full text-left rounded px-2 py-1 text-[11px] text-muted-foreground/70 hover:bg-muted transition-colors"
-                                  onClick={() => setClickedCell(null)}
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </div>
-                            <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-border" />
-                          </div>
-                        )}
-                        {/* Hover tooltip — hidden when popover is open */}
-                        {isHovered && !clickedCell && (
-                          <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-30 pointer-events-none">
-                            <div className="whitespace-nowrap rounded-md bg-popover border border-border shadow-md px-2.5 py-1.5 text-[11px] leading-snug">
-                              <p className="font-semibold text-foreground">{format(day, 'EEE, d MMM yyyy')}</p>
-                              {isJoinDay && (
-                                <p className="font-medium mt-0.5 text-emerald-600 dark:text-emerald-400">Joined vessel</p>
-                              )}
-                              {isBeforeAssignment ? (
-                                <p className="font-medium mt-0.5 text-muted-foreground">Not yet on vessel</p>
-                              ) : isOwedDay ? (
-                                <>
-                                  <p className="font-medium mt-0.5 text-amber-700 dark:text-amber-300">
-                                    Day owed to vessel
-                                  </p>
-                                  <p className="text-muted-foreground/70 text-[10px] mt-0.5">
-                                    Rotation expected on board
-                                  </p>
-                                </>
-                              ) : isOffBoardDay ? (
-                                <>
-                                  <p className="font-medium mt-0.5 text-red-600 dark:text-red-400">
-                                    Off board
-                                  </p>
-                                  {status === 'on' && (
-                                    <p className="text-muted-foreground/70 text-[10px] mt-0.5">
-                                      Rotation expected on board
-                                    </p>
-                                  )}
-                                </>
-                              ) : (
-                                <p className={[
-                                  'font-medium mt-0.5',
-                                  status === 'on' ? 'text-foreground' : 'text-muted-foreground',
-                                ].join(' ')}>
-                                  {status === 'on'    ? 'On board'
-                                  : status === 'off'  ? 'Off board'
-                                  : status === 'none' ? 'No rotation'
-                                  :                    'Not started'}
-                                </p>
-                              )}
-                              {effective && !isBeforeAssignment && !isOwedDay && !isOffBoardDay && <p className="text-muted-foreground/70 text-[10px] mt-0.5">Click to adjust sign-off</p>}
-                              {isToday && <p className="text-primary text-[10px]">Today</p>}
-                            </div>
-                            <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-border" />
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                className="sticky left-0 z-20 flex shrink-0 items-end border-r border-border/70 bg-muted px-3 pb-1.5"
+                style={{ width: NAME_W }}
+              >
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Crew
+                </span>
               </div>
-            );
-          })}
+              <div className="flex">
+                {monthGroups.map((g, i) => (
+                  <div
+                    key={`${g.label}-${i}`}
+                    style={{
+                      width: `${g.count * cellW}px`,
+                      minWidth: `${g.count * cellW}px`,
+                    }}
+                    className={cn(
+                      'shrink-0 truncate px-1.5 py-1.5 text-[11px] font-semibold text-foreground',
+                      i > 0 && 'border-l border-border/60',
+                    )}
+                  >
+                    {g.label}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Day numbers */}
+            <div className="flex border-b border-border/60 bg-muted/20">
+              <div
+                className="sticky left-0 z-20 shrink-0 border-r border-border/70 bg-muted"
+                style={{ width: NAME_W }}
+              />
+              <div className="flex">
+                {displayDays.map((day) => {
+                  const isToday = day.getTime() === today.getTime();
+                  const showNum =
+                    day.getDate() === 1 || day.getDate() % 5 === 0 || isToday;
+                  return (
+                    <div
+                      key={day.toISOString()}
+                      style={{ width: cellW, minWidth: cellW }}
+                      className={cn(
+                        'flex h-5 shrink-0 items-center justify-center text-[8px] font-medium',
+                        isToday
+                          ? 'bg-primary/15 text-primary'
+                          : 'text-muted-foreground',
+                      )}
+                      title={format(day, 'EEE d MMM yyyy')}
+                    >
+                      {showNum ? day.getDate() : ''}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Crew rows */}
+            {crewMembers.length === 0 ? (
+              <div className="px-4 py-10 text-center text-sm text-muted-foreground">
+                No active crew on this vessel.
+              </div>
+            ) : (
+              crewMembers.map((cm) => {
+                const override = rotations.find((r) => r.crewUserId === cm.userId);
+                const effective = override ?? defaultRotation;
+                const hasCustom = !!override;
+                const dayStatuses: Array<'on' | 'off' | 'not-started' | 'none'> =
+                  displayDays.map((day) =>
+                    effective ? getRotationStatus(effective, day) : 'none',
+                  );
+                const recordedOffDates = offBoardDatesByUser.get(cm.userId);
+                const plannedLeaveDates = leaveDatesByUser.get(cm.userId);
+                const owedDates = owedDatesByUser.get(cm.userId);
+                const travelDates = travelDatesByUser.get(cm.userId);
+                const todayKey = format(today, 'yyyy-MM-dd');
+                const hasActiveOwed = !!owedDates?.has(todayKey);
+                const assignmentStart = cm.startDate
+                  ? startOfDay(parseISO(cm.startDate))
+                  : null;
+
+                // Merge every leave-like day, then only the first/last of each
+                // contiguous stretch become travel (no mid-leave T, no onboard T).
+                const leaveLikeDates = new Set<string>();
+                for (let i = 0; i < displayDays.length; i++) {
+                  const day = displayDays[i];
+                  const dateKey = format(day, 'yyyy-MM-dd');
+                  if (assignmentStart && day < assignmentStart) continue;
+                  if (owedDates?.has(dateKey)) continue;
+                  const status = dayStatuses[i];
+                  const isLeaveLike =
+                    !!plannedLeaveDates?.has(dateKey) ||
+                    !!recordedOffDates?.has(dateKey) ||
+                    status === 'off';
+                  if (isLeaveLike) leaveLikeDates.add(dateKey);
+                }
+                const leaveStretchTravelDates =
+                  edgeDatesFromContiguousDaySet(leaveLikeDates);
+
+                return (
+                  <div
+                    key={cm.userId}
+                    className="group flex border-b border-border/50 last:border-b-0"
+                  >
+                    <div
+                      className="sticky left-0 z-20 flex shrink-0 items-center justify-between gap-2 border-r border-border/70 bg-background px-3 group-hover:bg-muted/40"
+                      style={{ width: NAME_W, minHeight: cellH + 8 }}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate text-xs font-semibold text-foreground">
+                            {cm.displayName}
+                          </p>
+                          {cm.onboard && !hasActiveOwed ? (
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+                              title="On board"
+                            />
+                          ) : null}
+                          {hasActiveOwed ? (
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                              title="Days owed to vessel"
+                            />
+                          ) : null}
+                          {!cm.onboard && !hasActiveOwed ? (
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500/70"
+                              title="Off board"
+                            />
+                          ) : null}
+                        </div>
+                        <p className="truncate text-[10px] text-muted-foreground">
+                          {cm.position || 'Crew'}
+                          {cm.onboard ? ' · onboard' : ''}
+                          {hasCustom ? ' · custom' : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onEditCrew(cm.userId)}
+                        className="shrink-0 text-[10px] font-medium text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100"
+                        title={hasCustom ? 'Edit rotation' : 'Set rotation'}
+                      >
+                        {hasCustom ? 'Edit' : 'Set'}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center py-1">
+                      {displayDays.map((day, di) => {
+                        const status = dayStatuses[di];
+                        const dateKey = format(day, 'yyyy-MM-dd');
+                        const cellKey = `${cm.userId}-${dateKey}`;
+                        const isToday = day.getTime() === today.getTime();
+                        const isClicked =
+                          clickedCell?.crewUserId === cm.userId &&
+                          clickedCell?.date.getTime() === day.getTime();
+                        const isHovered = hoveredKey === cellKey;
+                        const isBeforeAssignment = assignmentStart
+                          ? day < assignmentStart
+                          : false;
+                        const isManualTravel = !!travelDates?.has(dateKey);
+                        const isAutoTravel =
+                          !isBeforeAssignment &&
+                          leaveStretchTravelDates.has(dateKey);
+                        // Manual travel can sit on any day; auto travel only
+                        // on leave-stretch edges (never mid-leave or onboard).
+                        const isTravelDay = isManualTravel || isAutoTravel;
+                        const isOwedDay =
+                          !isBeforeAssignment && !!owedDates?.has(dateKey);
+                        const isLeaveDay =
+                          !isBeforeAssignment &&
+                          !isOwedDay &&
+                          !isTravelDay &&
+                          leaveLikeDates.has(dateKey);
+
+                        let kind: TimelineCellKind = 'empty';
+                        if (isBeforeAssignment) kind = 'before';
+                        else if (isTravelDay) kind = 'travel';
+                        else if (isOwedDay) kind = 'owed';
+                        else if (isLeaveDay) kind = 'leave';
+                        else if (status === 'on') kind = 'on';
+                        else if (status === 'none' || status === 'not-started')
+                          kind = 'none';
+
+                        const cell = timelineCellStyle(kind);
+                        const filled = Boolean(cell.letter);
+                        const showOutline = !isClicked && (isToday || isHovered);
+
+                        const cellButton = (
+                          <button
+                            type="button"
+                            disabled={!effective}
+                            onMouseEnter={() => setHoveredKey(cellKey)}
+                            onMouseLeave={() => setHoveredKey(null)}
+                            style={{ width: cellW, minWidth: cellW }}
+                            className={cn(
+                              'relative z-0 flex shrink-0 items-center justify-center rounded-[4px]',
+                              (isHovered || isToday) && 'z-20',
+                              isClicked && 'bg-sky-500/10',
+                              !effective && 'cursor-default',
+                            )}
+                            aria-label={`${format(day, 'd MMM')}: ${cell.label}`}
+                          >
+                            <div
+                              style={{
+                                width: cellW - 2,
+                                height: cellH - 4,
+                                marginLeft: 1,
+                                marginRight: 1,
+                                borderRadius: 4,
+                                ...cell.fill,
+                                boxShadow: isClicked
+                                  ? 'inset 0 0 0 1.5px hsl(199 89% 48%)'
+                                  : showOutline || (filled && cell.alwaysOutline)
+                                    ? `inset 0 0 0 1.5px ${cell.outline}`
+                                    : undefined,
+                              }}
+                              className={cn(
+                                'pointer-events-none relative flex items-center justify-center overflow-hidden',
+                                !filled && 'border border-border/40 bg-muted/20',
+                              )}
+                            >
+                              {cell.letter ? (
+                                <span
+                                  className="text-[9px] font-bold leading-none"
+                                  style={{ color: cell.letterColor }}
+                                >
+                                  {cell.letter}
+                                </span>
+                              ) : null}
+                            </div>
+                          </button>
+                        );
+
+                        return (
+                          <div key={cellKey} className="relative shrink-0">
+                            {effective ? (
+                              <Popover
+                                open={isClicked}
+                                onOpenChange={(open) => {
+                                  if (!open) {
+                                    setClickedCell(null);
+                                    return;
+                                  }
+                                  setClickedCell({
+                                    crewUserId: cm.userId,
+                                    date: day,
+                                    hasRotation: true,
+                                    currentEndDate: effective.endDate ?? null,
+                                  });
+                                }}
+                              >
+                                <Tooltip open={isClicked ? false : undefined}>
+                                  <TooltipTrigger asChild>
+                                    <PopoverTrigger asChild>
+                                      {cellButton}
+                                    </PopoverTrigger>
+                                  </TooltipTrigger>
+                                  <TooltipContent side="top" className="text-xs">
+                                    <p className="font-semibold">{cm.displayName}</p>
+                                    <p>{format(day, 'EEE d MMM yyyy')}</p>
+                                    <p
+                                      className="mt-0.5 font-medium"
+                                      style={{
+                                        color: filled ? cell.outline : undefined,
+                                      }}
+                                    >
+                                      {cell.letter
+                                        ? `${cell.letter} · ${cell.label}`
+                                        : cell.label}
+                                    </p>
+                                    {isOwedDay ? (
+                                      <p className="text-[10px] text-muted-foreground">
+                                        Rotation expected on board
+                                      </p>
+                                    ) : null}
+                                    {!isBeforeAssignment &&
+                                    !isOwedDay &&
+                                    !isLeaveDay ? (
+                                      <p className="mt-1 text-[10px] text-muted-foreground">
+                                        Click to edit day
+                                      </p>
+                                    ) : null}
+                                    {isToday ? (
+                                      <p className="text-[10px] text-primary">Today</p>
+                                    ) : null}
+                                  </TooltipContent>
+                                </Tooltip>
+                                <PopoverContent
+                                  align="center"
+                                  side="bottom"
+                                  sideOffset={6}
+                                  collisionPadding={12}
+                                  className="w-56 p-3 text-[11px] leading-snug"
+                                  onOpenAutoFocus={(e) => e.preventDefault()}
+                                >
+                                  <p className="mb-1 font-semibold text-foreground">
+                                    {format(day, 'EEE, d MMM yyyy')}
+                                  </p>
+                                  <p className="mb-1 text-[10px] text-muted-foreground">
+                                    {effective.endDate
+                                      ? `Current sign-off: ${format(parseISO(effective.endDate), 'd MMM yyyy')}`
+                                      : 'Sign-off date not set (full rotation)'}
+                                  </p>
+                                  {!hasCustom ? (
+                                    <p className="mb-2 text-[10px] text-amber-600 dark:text-amber-400">
+                                      Uses vessel default — a personal override
+                                      will be created.
+                                    </p>
+                                  ) : null}
+                                  <div className="flex flex-col gap-1">
+                                    {!isBeforeAssignment &&
+                                    (isManualTravel || !isAutoTravel) ? (
+                                      <button
+                                        type="button"
+                                        className="w-full rounded px-2 py-1.5 text-left text-[11px] font-medium bg-sky-600 text-white transition-opacity hover:opacity-90"
+                                        onClick={() => {
+                                          onToggleTravelDay(
+                                            cm.userId,
+                                            dateKey,
+                                            isManualTravel,
+                                          );
+                                          setClickedCell(null);
+                                        }}
+                                      >
+                                        {isManualTravel
+                                          ? 'Clear travel day'
+                                          : 'Mark as travel day'}
+                                      </button>
+                                    ) : null}
+                                    {isAutoTravel && !isManualTravel ? (
+                                      <p className="px-1 text-[10px] text-sky-700 dark:text-sky-300">
+                                        Leave start/end counts as a travel day
+                                      </p>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      className="w-full rounded px-2 py-1.5 text-left text-[11px] font-medium bg-primary text-primary-foreground transition-opacity hover:opacity-90"
+                                      onClick={() => {
+                                        onAdjustEndDate(
+                                          cm.userId,
+                                          format(day, 'yyyy-MM-dd'),
+                                        );
+                                        setClickedCell(null);
+                                      }}
+                                    >
+                                      Set sign-off to this day
+                                    </button>
+                                    {effective.endDate ? (
+                                      <button
+                                        type="button"
+                                        className="w-full rounded px-2 py-1.5 text-left text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted"
+                                        onClick={() => {
+                                          onAdjustEndDate(cm.userId, null);
+                                          setClickedCell(null);
+                                        }}
+                                      >
+                                        Clear sign-off (full rotation cycle)
+                                      </button>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      className="w-full rounded px-2 py-1.5 text-left text-[11px] text-muted-foreground/70 transition-colors hover:bg-muted"
+                                      onClick={() => setClickedCell(null)}
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </PopoverContent>
+                              </Popover>
+                            ) : (
+                              <Tooltip>
+                                <TooltipTrigger asChild>{cellButton}</TooltipTrigger>
+                                <TooltipContent side="top" className="text-xs">
+                                  <p className="font-semibold">{cm.displayName}</p>
+                                  <p>{format(day, 'EEE d MMM yyyy')}</p>
+                                  <p className="mt-0.5 font-medium text-muted-foreground">
+                                    {cell.label}
+                                  </p>
+                                </TooltipContent>
+                              </Tooltip>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
+      </TooltipProvider>
 
+      <div className="flex flex-wrap items-center gap-3 px-1 py-3">
+        {(
+          [
+            { kind: 'on' as const },
+            { kind: 'leave' as const },
+            { kind: 'travel' as const },
+            { kind: 'owed' as const },
+          ] as const
+        ).map(({ kind }) => {
+          const cell = timelineCellStyle(kind);
+          return (
+            <span
+              key={kind}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border/60 px-2 py-1 text-[11px] font-medium text-foreground"
+            >
+              <span
+                className="inline-flex h-4 w-4 items-center justify-center rounded-[3px] text-[9px] font-bold leading-none"
+                style={{
+                  ...cell.fill,
+                  color: cell.letterColor,
+                }}
+                aria-hidden
+              >
+                {cell.letter}
+              </span>
+              {cell.label}
+            </span>
+          );
+        })}
+        <span className="ml-auto text-[11px] text-muted-foreground">
+          Custom rotation · Edit on row
+        </span>
       </div>
-    </div>
-
-    {/* ── Legend — outside scroll so it never scrolls.
-        Swatches share the palette object above so they stay in
-        lockstep with the actual cell colours in light + dark mode. */}
-    <div className="flex items-center gap-5 px-1 py-3 flex-wrap">
-      <div className="flex items-center gap-1.5">
-        <div className="h-3 w-7 rounded-sm" style={{ backgroundColor: palette.onBg, opacity: 0.9 }} />
-        <span className="text-xs text-muted-foreground">On board</span>
-      </div>
-      <div className="flex items-center gap-1.5">
-        <div
-          className="h-3 w-7 rounded-sm"
-          style={{
-            backgroundColor: palette.offBg,
-            backgroundImage: `repeating-linear-gradient(45deg, transparent, transparent 2px, ${palette.offStripe} 2px, ${palette.offStripe} 4px)`,
-          }}
-        />
-        <span className="text-xs text-muted-foreground">Off board</span>
-      </div>
-      <div className="flex items-center gap-1.5">
-        <div
-          className="h-3 w-7 rounded-sm"
-          style={{
-            backgroundColor: palette.owedBg,
-            backgroundImage: `repeating-linear-gradient(-45deg, transparent, transparent 2px, ${palette.owedStripe} 2px, ${palette.owedStripe} 4px)`,
-          }}
-        />
-        <span className="text-xs text-muted-foreground">Days owed</span>
-      </div>
-      <div className="flex items-center gap-1.5">
-        <div className="h-3 w-7 rounded-sm" style={{ backgroundColor: palette.joinBg, opacity: 0.95 }} />
-        <span className="text-xs text-muted-foreground">Joined vessel</span>
-      </div>
-      <div className="flex items-center gap-1.5 ml-auto">
-        <span className="text-[10px] text-primary">★</span>
-        <span className="text-xs text-muted-foreground">Custom rotation</span>
-      </div>
-    </div>
     </>
   );
 }
@@ -1413,11 +1470,14 @@ export default function CrewRotationPage() {
   const [crewMembers, setCrewMembers] = useState<CrewMemberRow[]>([]);
   const [leavePeriods, setLeavePeriods] = useState<OffBoardLeavePeriod[]>([]);
   const [daysOwedPeriods, setDaysOwedPeriods] = useState<CrewDaysOwedPeriod[]>([]);
+  const [travelDayRows, setTravelDayRows] = useState<
+    Array<{ id: string; crewUserId: string; travelDate: string }>
+  >([]);
   const [recordDaysOwed, setRecordDaysOwed] = useState(false);
   const [owedUntilMode, setOwedUntilMode] = useState<'rotation_block' | 'until_return'>('rotation_block');
   const [isLoading,   setIsLoading]   = useState(true);
   const [isSyncing,   setIsSyncing]   = useState(false);
-  const [activeTab,   setActiveTab]   = useState('current');
+  const [activeTab,   setActiveTab]   = useState('timeline');
   /** Which assignment is currently being toggled — for inline spinners. */
   const [togglingAssignmentId, setTogglingAssignmentId] = useState<string | null>(null);
 
@@ -1471,12 +1531,30 @@ export default function CrewRotationPage() {
     return buildOwedDatesByUser(daysOwedPeriods, rotationForCrew);
   }, [daysOwedPeriods, rotations, defaultRotation]);
 
+  const travelDatesByUser = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const row of travelDayRows) {
+      let set = map.get(row.crewUserId);
+      if (!set) {
+        set = new Set();
+        map.set(row.crewUserId, set);
+      }
+      set.add(row.travelDate);
+    }
+    return map;
+  }, [travelDayRows]);
+
+  const leaveDatesByUser = useMemo(
+    () => buildLeaveDatesByUser(leavePeriods),
+    [leavePeriods],
+  );
+
   // ---- Load data ----
   const loadData = useCallback(async () => {
     if (!activeVesselId || !supabase) return;
     setIsLoading(true);
     try {
-      const [rotationsRes, assignmentsRes, leaveRes, owedRes] = await Promise.all([
+      const [rotationsRes, assignmentsRes, leaveRes, owedRes, travelRes] = await Promise.all([
         fetch(`/api/crew-rotation?vesselId=${activeVesselId}`).then(r => r.json()),
         supabase
           .from('vessel_assignments')
@@ -1490,6 +1568,10 @@ export default function CrewRotationPage() {
         supabase
           .from('crew_days_owed')
           .select('crew_user_id, start_date, end_date, scope')
+          .eq('vessel_id', activeVesselId),
+        supabase
+          .from('crew_travel_days')
+          .select('id, crew_user_id, travel_date')
           .eq('vessel_id', activeVesselId),
       ]);
 
@@ -1522,6 +1604,22 @@ export default function CrewRotationPage() {
           scope: row.scope,
         })),
       );
+      if (travelRes.error) {
+        console.warn('[CrewRotation] travel days load failed', travelRes.error);
+        setTravelDayRows([]);
+      } else {
+        setTravelDayRows(
+          (travelRes.data ?? []).map((row: {
+            id: string;
+            crew_user_id: string;
+            travel_date: string;
+          }) => ({
+            id: row.id,
+            crewUserId: row.crew_user_id,
+            travelDate: row.travel_date,
+          })),
+        );
+      }
 
       const assignments = assignmentsRes.data ?? [];
       if (assignments.length > 0) {
@@ -1659,7 +1757,8 @@ export default function CrewRotationPage() {
     }
   }, [activeVesselId, isSyncing, loadData]);
 
-  // Rotation planner is parked — do not auto-sync onboard flags from it.
+  // Tracks whether a post-edit sync is pending; sync itself is manual
+  // via "Sync with rotation" so it does not fight the onboard toggle.
   const [hasSynced, setHasSynced] = useState(true);
 
   // ---- Conflict dialog state -------------------------------------------
@@ -2221,6 +2320,64 @@ export default function CrewRotationPage() {
     }
   };
 
+  const handleToggleTravelDay = useCallback(
+    async (crewUserId: string, dateKey: string, currentlyTravel: boolean) => {
+      if (!supabase || !activeVesselId || !user?.id) return;
+      try {
+        if (currentlyTravel) {
+          const existing = travelDayRows.find(
+            (r) => r.crewUserId === crewUserId && r.travelDate === dateKey,
+          );
+          if (!existing) return;
+          const { error } = await supabase
+            .from('crew_travel_days')
+            .delete()
+            .eq('id', existing.id);
+          if (error) throw error;
+          setTravelDayRows((prev) => prev.filter((r) => r.id !== existing.id));
+          toast({ title: 'Travel day cleared' });
+          return;
+        }
+
+        const { data, error } = await supabase
+          .from('crew_travel_days')
+          .insert({
+            vessel_id: activeVesselId,
+            crew_user_id: crewUserId,
+            vessel_user_id: user.id,
+            travel_date: dateKey,
+          })
+          .select('id, crew_user_id, travel_date')
+          .maybeSingle();
+        if (error) throw error;
+        if (data) {
+          setTravelDayRows((prev) => [
+            ...prev,
+            {
+              id: data.id as string,
+              crewUserId: data.crew_user_id as string,
+              travelDate: data.travel_date as string,
+            },
+          ]);
+        }
+        toast({ title: 'Marked as travel day' });
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error ? err.message : 'Could not update travel day';
+        console.error('[CrewRotation] travel day toggle failed', err);
+        toast({
+          title: 'Travel day update failed',
+          description:
+            message.includes('crew_travel_days') || message.includes('schema cache')
+              ? 'Run sql/create-crew-travel-days.sql in Supabase, then try again.'
+              : message,
+          variant: 'destructive',
+        });
+      }
+    },
+    [supabase, activeVesselId, user?.id, travelDayRows],
+  );
+
   const handleAdjustEndDate = async (crewUserId: string, newEndDate: string | null) => {
     const override       = rotations.find(r => r.crewUserId === crewUserId);
     const hasOverride    = !!override;
@@ -2341,8 +2498,8 @@ export default function CrewRotationPage() {
       <div className="space-y-6 p-4 md:p-6">
         <VesselPremiumFeatureGate
           title="Available on Vessel Premium"
-          featureLabel="Onboard Tracker"
-          description="Track who is on board, rotation patterns, leave, and days owed — synced with your crew roster in real time."
+          featureLabel="Leave planner"
+          description="Plan crew leave and rotations, track who is on board, and keep days owed synced with your roster."
         />
       </div>
     );
@@ -2370,7 +2527,7 @@ export default function CrewRotationPage() {
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-2xl font-bold tracking-tight">Onboard Tracker</h1>
+              <h1 className="text-2xl font-bold tracking-tight">Leave planner</h1>
               {!isLoading && totalCrew > 0 && (
                 <Badge variant="secondary" className="text-xs font-medium">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 mr-1.5 animate-pulse" />
@@ -2379,7 +2536,7 @@ export default function CrewRotationPage() {
               )}
             </div>
             <p className="text-sm text-muted-foreground mt-0.5">
-              Live view of who&apos;s on board right now — synced with the crew page in real time, backed by rotation patterns.
+              Plan leave and rotations, see who&apos;s on board now, and keep the crew roster in sync.
             </p>
           </div>
         </div>
@@ -2780,11 +2937,14 @@ export default function CrewRotationPage() {
                         defaultRotation={defaultRotation}
                         offBoardDatesByUser={offBoardDatesByUser}
                         owedDatesByUser={owedDatesByUser}
+                        travelDatesByUser={travelDatesByUser}
+                        leaveDatesByUser={leaveDatesByUser}
                         rangeStart={rangeStart}
                         rangeEnd={rangeEnd}
                         recenterToken={recenterToken}
                         onEditCrew={openDialog}
                         onAdjustEndDate={handleAdjustEndDate}
+                        onToggleTravelDay={handleToggleTravelDay}
                       />
                     )}
                   </CardContent>

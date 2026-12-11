@@ -8,13 +8,18 @@ export type CrewOnboardSyncIntent = 'mark_off' | 'mark_on' | 'none';
 
 export function crewDailyStateOnboardIntent(args: {
   todayIso: string;
+  /** Optional second "today" (UTC) so local/UTC day boundaries both count. */
+  todayIsoAlt?: string;
   dateIso: string;
   state: string;
   hasOpenToggleLeave: boolean;
   isVesselAccount: boolean;
 }): CrewOnboardSyncIntent {
   if (args.isVesselAccount) return 'none';
-  if (args.dateIso !== args.todayIso) return 'none';
+  const isToday =
+    args.dateIso === args.todayIso ||
+    (args.todayIsoAlt != null && args.dateIso === args.todayIsoAlt);
+  if (!isToday) return 'none';
   if (args.state === 'on-leave') return 'mark_off';
   if (args.hasOpenToggleLeave) return 'mark_on';
   return 'none';
@@ -24,6 +29,8 @@ export function crewDailyStateOnboardIntent(args: {
 export function requestCrewOnboardSync(args: {
   vesselId: string;
   accessToken: string | null | undefined;
+  /** Calendar day that was just saved (yyyy-MM-dd). */
+  dateIso?: string | null;
 }): void {
   if (typeof window === 'undefined') return;
   if (!args.vesselId || !args.accessToken) return;
@@ -33,7 +40,10 @@ export function requestCrewOnboardSync(args: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${args.accessToken}`,
     },
-    body: JSON.stringify({ vesselId: args.vesselId }),
+    body: JSON.stringify({
+      vesselId: args.vesselId,
+      ...(args.dateIso ? { dateIso: args.dateIso } : {}),
+    }),
   }).catch((error) => {
     console.warn('[crew-onboard-sync]', error);
   });

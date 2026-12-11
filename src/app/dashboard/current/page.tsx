@@ -62,6 +62,7 @@ import {
   calendarStateIconTileStyle,
   calendarStateSolid,
   calendarStateWash,
+  withCalendarStateColors,
 } from '@/lib/calendar-state-colors';
 import {
   MonthStateSummary,
@@ -156,16 +157,21 @@ const POSITION_OPTIONS = [
   'Other',
 ] as const;
 
-const vesselStates: { value: DailyStatus; label: string; color: string; icon: React.FC<any> }[] = [
-  { value: 'underway', label: 'Underway', color: calendarStateSolid('underway'), icon: Waves },
-  { value: 'at-anchor', label: 'At Anchor', color: calendarStateSolid('at-anchor'), icon: Anchor },
-  { value: 'in-port', label: 'Moored', color: calendarStateSolid('in-port'), icon: Building },
-  { value: 'on-leave', label: 'On Leave', color: calendarStateSolid('on-leave'), icon: Briefcase },
-  { value: 'in-yard', label: 'In Yard', color: calendarStateSolid('in-yard'), icon: Wrench },
+const vesselStateDefs: { value: DailyStatus; label: string; icon: React.FC<any> }[] = [
+  { value: 'underway', label: 'Underway', icon: Waves },
+  { value: 'at-anchor', label: 'At Anchor', icon: Anchor },
+  { value: 'in-port', label: 'Moored', icon: Building },
+  { value: 'on-leave', label: 'On Leave', icon: Briefcase },
+  { value: 'in-yard', label: 'In Yard', icon: Wrench },
 ];
 
 export default function CurrentPage() {
-  useCalendarColorStyle();
+  const { style: calendarColorStyle, appearance: calendarAppearance, colorRevision } =
+    useCalendarColorStyle();
+  const vesselStates = useMemo(
+    () => withCalendarStateColors(vesselStateDefs, calendarColorStyle, calendarAppearance),
+    [calendarAppearance, calendarColorStyle, colorRevision],
+  );
   const [dateRange, setDateRange] = useState<DateRange | undefined>();
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedState, setSelectedState] = useState<DailyStatus | null>(null);

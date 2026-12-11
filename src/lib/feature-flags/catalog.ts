@@ -57,7 +57,7 @@ export const FEATURE_FLAG_CATALOG: FeatureFlagDefinition[] = [
     key: 'passages_map',
     label: 'Passage tracks (AIS map)',
     description:
-      'Visual AIS passage map for crew Professional and vessel Premium+.',
+      'Visual AIS passage map for crew Premium+ and vessel Premium+.',
     audience: 'both',
     routes: ['/dashboard/passages-map'],
     defaultEnabled: true,
@@ -125,11 +125,11 @@ export const FEATURE_FLAG_CATALOG: FeatureFlagDefinition[] = [
   },
   {
     key: 'crew_rotation',
-    label: 'Onboard crew tracker',
-    description: 'Vessel onboard / rotation tracker. Parked — it was fighting the crew onboard toggle.',
+    label: 'Leave planner',
+    description: 'Vessel leave planner and onboard / rotation tracker.',
     audience: 'vessel',
-    routes: ['/dashboard/crew-rotation'],
-    defaultEnabled: false,
+    routes: ['/dashboard/crew-rotation', '/dashboard/leave'],
+    defaultEnabled: true,
     defaultMinVesselTier: 'vessel_basic',
   },
   {

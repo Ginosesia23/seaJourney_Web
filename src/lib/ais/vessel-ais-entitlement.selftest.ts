@@ -67,7 +67,7 @@ const nowMs = Date.parse('2026-09-16T10:00:00.000Z');
 {
   assert(
     !shouldTrackFromSources({ vesselPlanActive: false, premiumCrewActiveCount: 0 }),
-    'polling pauses with no active sources',
+    'polling pauses with no active crew funders',
   );
 }
 
@@ -79,11 +79,11 @@ const nowMs = Date.parse('2026-09-16T10:00:00.000Z');
   );
 }
 
-// Scenario 6 — vessel plan active, all Premium cancel → still track
+// Scenario 6 — vessel plan active, all crew on leave → still track (vessel is subscriber)
 {
   assert(
     shouldTrackFromSources({ vesselPlanActive: true, premiumCrewActiveCount: 0 }),
-    'vessel plan alone keeps tracking',
+    'vessel plan alone keeps tracking while crew are on leave',
   );
 }
 
@@ -97,8 +97,6 @@ const nowMs = Date.parse('2026-09-16T10:00:00.000Z');
 
 // Scenario 8/9 — MMSI identity rules (documented via findExistingVessel behaviour)
 {
-  // Same MMSI → same vessel (name must not override). Different MMSI → separate.
-  // Enforced in findExistingVessel(allowNameMatch: false when MMSI present).
   assert(true, 'identity rules covered by find-existing-vessel');
 }
 

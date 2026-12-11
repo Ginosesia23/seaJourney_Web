@@ -31,7 +31,10 @@ import { Marker, type Map as MapLibreMap } from 'maplibre-gl';
 import { MAJOR_CITIES } from './major-cities';
 import { getCountryLabelPoints } from './country-label-points';
 import { MAJOR_OCEAN_LABELS } from './ocean-chart';
-import type { DiscoveredPlace } from './discover-places';
+import {
+  filterDiscoveredPlacesForDisplay,
+  type DiscoveredPlace,
+} from './discover-places';
 
 type LabelKind =
   | 'city'
@@ -221,10 +224,11 @@ export function installMapLabels(
       labels.splice(i, 1);
     }
 
-    for (const place of places) {
-      // Skip generic geocoded towns — they stack densely along coasts.
-      if (place.kind === 'town') continue;
+    // Drop curated-name duplicates + towns before drawing — stale cache
+    // rows often still have offshore “Palma”/“Antibes” copies.
+    const visible = filterDiscoveredPlacesForDisplay(places);
 
+    for (const place of visible) {
       const isPort = place.kind === 'port';
       const el = document.createElement('div');
       el.className = isPort

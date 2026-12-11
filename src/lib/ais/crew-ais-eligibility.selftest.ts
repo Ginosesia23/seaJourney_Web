@@ -65,13 +65,22 @@ const nowMs = Date.parse('2026-09-16T10:00:00.000Z');
   assert(vesselStill.intervalMinutes === 5, 'vessel schedule not derived from crew leave');
 }
 
-// Scenario 4 — leave → onboard resumes (no backfill implied — only today eligible)
+// Scenario 4 — a new day with no log stays on leave until an onboard state is set
 {
-  const resumed = crewAisSeaServiceEligibilityFromFacts({
+  const stillOnLeave = crewAisSeaServiceEligibilityFromFacts({
     dailyState: null,
+    previousDailyState: 'on-leave',
     forceOnLeaveFromTracker: false,
   });
-  assert(resumed.eligible, 'return from leave resumes eligibility');
+  assert(!stillOnLeave.eligible, 'open leave carries into a day with no log');
+  assert(stillOnLeave.carryOnLeaveForward, 'today should be written as on leave');
+
+  const resumed = crewAisSeaServiceEligibilityFromFacts({
+    dailyState: 'at-anchor',
+    previousDailyState: 'on-leave',
+    forceOnLeaveFromTracker: false,
+  });
+  assert(resumed.eligible, 'an onboard state resumes AIS sea-service');
 
   // Historical leave day remains ineligible (would be skipped if sync ran for that date)
   const leaveDay = crewAisSeaServiceEligibilityFromFacts({
@@ -103,6 +112,7 @@ const nowMs = Date.parse('2026-09-16T10:00:00.000Z');
     forceOnLeaveFromTracker: true,
   });
   assert(onboard.eligible && !onLeave.eligible, 'mixed eligibility');
+  assert(onLeave.carryOnLeaveForward, 'tracker/leave period should fill today as on-leave');
 }
 
 console.log('crew-ais-eligibility.selftest: all scenarios passed');

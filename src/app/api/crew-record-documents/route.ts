@@ -98,7 +98,13 @@ export async function GET(req: NextRequest) {
     }
 
     const rows = (data ?? []) as Record<string, unknown>[];
-    const vesselIds = [...new Set(rows.map((r) => String(r.vessel_id)))];
+    const vesselIds = [
+      ...new Set(
+        rows
+          .map((r) => (r.vessel_id != null ? String(r.vessel_id) : ''))
+          .filter(Boolean),
+      ),
+    ];
     const nameById = new Map<string, string>();
     if (vesselIds.length > 0) {
       const { data: vessels } = await supabaseAdmin
@@ -111,9 +117,17 @@ export async function GET(req: NextRequest) {
     }
 
     return NextResponse.json({
-      documents: rows.map((row) =>
-        mapCrewRecordDocumentRow(row, nameById.get(String(row.vessel_id)) ?? null),
-      ),
+      documents: rows.map((row) => {
+        const vid = row.vessel_id != null ? String(row.vessel_id) : '';
+        const external =
+          typeof row.external_vessel_name === 'string'
+            ? row.external_vessel_name.trim()
+            : '';
+        return mapCrewRecordDocumentRow(
+          row,
+          (vid && nameById.get(vid)) || external || null,
+        );
+      }),
     });
   } catch (e) {
     console.error('[crew-record-documents GET]', e);
@@ -123,18 +137,32 @@ export async function GET(req: NextRequest) {
 
 /**
  * POST /api/crew-record-documents
- * Multipart: file, crewUserId, vesselId, title, documentKind, origin,
+ * Multipart: file, crewUserId, title, documentKind, origin,
+ * vesselId (required for vessel uploads; optional for crew self-upload),
+ * externalVesselName (required when vesselId omitted),
  * optional issuedOn, notes, sea-time dates/days, countsTowardCareer.
+ *
+ * Vessel/admin: attach to a crew member on a managed vessel.
+ * Crew/captain: upload their own pre-approved / legacy papers.
  */
 export async function POST(req: NextRequest) {
   try {
     const auth = await requireUser(req);
     if ('error' in auth) return auth.error;
 
+    const actor = await loadActor(auth.userId);
+    if (!actor) {
+      return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
+    }
+    const role = String(actor.role || '').toLowerCase();
+
     const form = await req.formData();
     const file = form.get('file') as File | null;
     const crewUserId = String(form.get('crewUserId') ?? '').trim();
-    const vesselId = String(form.get('vesselId') ?? '').trim();
+    const vesselIdRaw = String(form.get('vesselId') ?? '').trim();
+    const externalVesselName = String(form.get('externalVesselName') ?? '')
+      .trim()
+      .slice(0, 120);
     const title = String(form.get('title') ?? '').trim();
     const documentKind = String(form.get('documentKind') ?? '').trim();
     const origin = String(form.get('origin') ?? '').trim();
@@ -144,9 +172,16 @@ export async function POST(req: NextRequest) {
     if (!file) {
       return NextResponse.json({ error: 'file is required' }, { status: 400 });
     }
-    if (!looksLikeUuid(crewUserId) || !looksLikeUuid(vesselId)) {
+    if (!looksLikeUuid(crewUserId)) {
+      return NextResponse.json({ error: 'crewUserId is required' }, { status: 400 });
+    }
+    const vesselId = looksLikeUuid(vesselIdRaw) ? vesselIdRaw : '';
+    if (!vesselId && !externalVesselName) {
       return NextResponse.json(
-        { error: 'crewUserId and vesselId are required' },
+        {
+          error:
+            'Choose a SeaJourney vessel, or enter the vessel name for a legacy document.',
+        },
         { status: 400 },
       );
     }
@@ -187,19 +222,54 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: sea.error }, { status: 400 });
     }
 
-    const access = await assertVesselCanAttachCrewRecord(
-      auth.userId,
-      crewUserId,
-      vesselId,
-    );
-    if ('error' in access) return access.error;
+    const isSelfUpload =
+      (role === 'crew' || role === 'captain') && crewUserId === auth.userId;
+
+    if (role === 'admin') {
+      // ok
+    } else if (role === 'vessel') {
+      if (!vesselId) {
+        return NextResponse.json(
+          { error: 'vesselId is required for vessel uploads' },
+          { status: 400 },
+        );
+      }
+      const access = await assertVesselCanAttachCrewRecord(
+        auth.userId,
+        crewUserId,
+        vesselId,
+      );
+      if ('error' in access) return access.error;
+    } else if (isSelfUpload) {
+      if (vesselId) {
+        // Crew may link to a vessel they have (or had) an assignment on.
+        const { data: assignment } = await supabaseAdmin
+          .from('vessel_assignments')
+          .select('id')
+          .eq('user_id', auth.userId)
+          .eq('vessel_id', vesselId)
+          .limit(1)
+          .maybeSingle();
+        if (!assignment) {
+          return NextResponse.json(
+            {
+              error:
+                'You can only link a SeaJourney vessel you have been assigned to. Use the vessel name field for other vessels.',
+            },
+            { status: 403 },
+          );
+        }
+      }
+    } else {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
 
     if (sea.value.startDate && sea.value.endDate) {
       const conflicts = await findSeaServiceDateConflicts({
         crewUserId,
         startDate: sea.value.startDate,
         endDate: sea.value.endDate,
-        vesselId,
+        vesselId: vesselId || null,
       });
       const blocking = sea.value.countsTowardCareer
         ? careerCountingConflicts(conflicts)
@@ -237,7 +307,8 @@ export async function POST(req: NextRequest) {
       .insert({
         id: documentId,
         crew_user_id: crewUserId,
-        vessel_id: vesselId,
+        vessel_id: vesselId || null,
+        external_vessel_name: vesselId ? null : externalVesselName,
         uploaded_by_user_id: auth.userId,
         title,
         document_kind: documentKind,
@@ -264,29 +335,36 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { data: vessel } = await supabaseAdmin
-      .from('vessels')
-      .select('name')
-      .eq('id', vesselId)
-      .maybeSingle();
-    const vesselName = (vessel?.name as string) || 'your vessel';
+    let vesselName = externalVesselName || null;
+    if (vesselId) {
+      const { data: vessel } = await supabaseAdmin
+        .from('vessels')
+        .select('name')
+        .eq('id', vesselId)
+        .maybeSingle();
+      vesselName = (vessel?.name as string) || 'Vessel';
+    }
+
     const originLabel =
       origin === 'pre_seajourney' ? 'from before SeaJourney' : 'added manually';
 
-    await sendUserNotification({
-      userId: crewUserId,
-      title: 'Document added to your records',
-      body: `${vesselName} added “${title}” to your career documents (${originLabel}).`,
-      kind: 'testimonial',
-      metadata: {
-        vesselId,
-        vesselName,
-        documentId,
-        documentKind,
-        origin,
-        route: '/dashboard/career-documents?tab=archive',
-      },
-    });
+    // Notify crew when a vessel/admin attaches a file (not for self-uploads).
+    if (!isSelfUpload && crewUserId !== auth.userId) {
+      await sendUserNotification({
+        userId: crewUserId,
+        title: 'Document added to your records',
+        body: `${vesselName || 'Your vessel'} added “${title}” to your career documents (${originLabel}).`,
+        kind: 'testimonial',
+        metadata: {
+          vesselId: vesselId || null,
+          vesselName,
+          documentId,
+          documentKind,
+          origin,
+          route: '/dashboard/career-documents?tab=papers',
+        },
+      });
+    }
 
     return NextResponse.json({
       document: mapCrewRecordDocumentRow(

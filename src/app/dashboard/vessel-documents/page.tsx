@@ -20,7 +20,7 @@ export default function VesselDocumentsPage() {
   useEffect(() => {
     if (isLoading || !userProfileRaw) return;
     if (role === 'crew' || role === 'captain') {
-      router.replace('/dashboard/career-documents?tab=archive');
+      router.replace('/dashboard/career-documents?tab=papers');
     }
   }, [isLoading, userProfileRaw, role, router]);
 

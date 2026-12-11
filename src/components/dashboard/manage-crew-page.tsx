@@ -662,7 +662,7 @@ function SortableRow({
                                     <DropdownMenuItem asChild>
                                         <Link href="/dashboard/crew-rotation">
                                             <Ship className="mr-2 h-4 w-4" />
-                                            Onboard tracker
+                                            Leave planner
                                         </Link>
                                     </DropdownMenuItem>
                                 )}

@@ -14,7 +14,15 @@ import Link from 'next/link';
 import { AuthRecoveryHandler } from '@/components/auth-recovery-handler';
 import { HeroSeaServiceCalendar } from '@/components/landing/hero-sea-service-calendar';
 import { PassageTracksMapBackdrop } from '@/components/landing/passage-tracks-map-backdrop';
-import { useEffect, useState, useCallback, type ComponentType, type SVGProps } from 'react';
+import {
+  useEffect,
+  useState,
+  useCallback,
+  type ComponentType,
+  type CSSProperties,
+  type ReactNode,
+  type SVGProps,
+} from 'react';
 import { motion } from 'framer-motion';
 import {
   Anchor,
@@ -130,6 +138,12 @@ const themeCss = `
   --wk-grad-accent: linear-gradient(135deg, var(--wk-accent) 0%, var(--wk-accent-2) 100%);
   --wk-grad-text:   linear-gradient(120deg, var(--wk-accent) 0%, var(--wk-accent-2) 50%, var(--wk-accent) 100%);
 
+  /* Platform brand accents (App Store / Google Play) */
+  --wk-apple:       #f5f5f7;
+  --wk-apple-soft:  rgba(245, 245, 247, 0.12);
+  --wk-android:     #3DDC84;
+  --wk-android-soft: rgba(61, 220, 132, 0.14);
+
   color: var(--wk-text);
   background-color: var(--wk-bg);
 }
@@ -167,6 +181,11 @@ const themeCss = `
   --wk-bad-soft: rgba(239, 68, 68, 0.10);
   --wk-warm:   #d97706;
   --wk-warm-soft: rgba(217, 119, 6, 0.12);
+
+  --wk-apple:       #1d1d1f;
+  --wk-apple-soft:  rgba(29, 29, 31, 0.08);
+  --wk-android:     #34A853;
+  --wk-android-soft: rgba(52, 168, 83, 0.12);
 
   --wk-shadow-sm: 0 1px 2px rgba(11, 22, 40, 0.04);
   --wk-shadow-md: 0 8px 24px -12px rgba(11, 22, 40, 0.18);
@@ -764,6 +783,7 @@ export default function Home() {
           <SeaServiceHero />
           <HowSeaServiceWorks />
           <PlatformShowcase />
+          <MobileApps />
           <AllFeaturesTeaser />
           <Membership />
           <FinalCTA />
@@ -788,7 +808,8 @@ function WkHeader({
   const [open, setOpen] = useState(false);
   const links = [
     { label: 'How it works', href: '#how-it-works' },
-    { label: 'Platform', href: '#platform' },
+    { label: 'Flow', href: '#platform' },
+    { label: 'Mobile', href: '#mobile-app' },
     { label: 'Features', href: '/features' },
     { label: 'Vessels', href: '/for-vessels' },
     { label: 'Membership', href: '#membership' },
@@ -1056,99 +1077,218 @@ function HeroBackdrop() {
 }
 
 // ---------------------------------------------------------------------------
-// Section 2: Platform Showcase
-//   "Log on Mobile. Manage on Web." — 3-stage storyboard:
-//   phone (log) → cloud (sync) → web (dashboard)
+// Section 2: Seatime flow — log → request → proof
 // ---------------------------------------------------------------------------
-
-const platformBenefits: Array<{ icon: IconType; title: string; desc: string; accent: string }> = [
-  { icon: Smartphone, title: 'Log Anywhere',       desc: 'Quick vessel state logging from your iPhone, even when offline. Perfect for busy crew schedules.', accent: '#0ea5e9' },
-  { icon: Waves,       title: 'Instant Sync',       desc: 'Your data syncs automatically between mobile and web. Never lose track of your sea time.',           accent: '#8b5cf6' },
-  { icon: Monitor,     title: 'Manage Everything',  desc: 'Access digital testimonials, professional exports, analytics, and complete career management.',     accent: '#10b981' },
-];
 
 function PlatformShowcase() {
   return (
-    <section id="platform" className="wk-section-alt py-24 sm:py-32">
-      <div className="container mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="mx-auto max-w-3xl text-center">
-          <Eyebrow icon={Smartphone}>Mobile App + Web Portal</Eyebrow>
+    <section
+      id="platform"
+      className="relative py-24 sm:py-32"
+      style={{ backgroundColor: 'var(--wk-bg)' }}
+    >
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div
+          className="wk-floaty absolute -left-28 top-16 h-[360px] w-[360px] rounded-full blur-3xl"
+          style={{ backgroundColor: 'var(--wk-accent-soft)', opacity: 0.4 }}
+        />
+        <div
+          className="wk-floaty-delay absolute -right-24 bottom-10 h-[320px] w-[320px] rounded-full blur-3xl"
+          style={{ backgroundColor: 'var(--wk-good-soft)', opacity: 0.85 }}
+        />
+        <div className="wk-noise absolute inset-0 opacity-15" />
+      </div>
+
+      <div className="container relative mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-2xl text-center">
+          <Eyebrow icon={Ship} accent>
+            Seatime flow
+          </Eyebrow>
           <h2
             className="font-headline mt-4 text-3xl font-bold tracking-tight sm:text-4xl lg:text-5xl"
             style={{ color: 'var(--wk-text)' }}
           >
-            Log on Mobile.{' '}
-            <span className="wk-gradient-text wk-gradient-text--violet">Manage on Web.</span>
+            Log it. Request it.{' '}
+            <span className="wk-gradient-text">Get the proof.</span>
           </h2>
-          <p className="mx-auto mt-5 max-w-2xl text-lg" style={{ color: 'var(--wk-text-soft)' }}>
-            Log sea time on iPhone, then manage sign-offs, exports, and your full
-            record on the web — same data, both places.
+          <p
+            className="mx-auto mt-5 max-w-xl text-lg"
+            style={{ color: 'var(--wk-text-soft)' }}
+          >
+            Whether you log yourself or your vessel does the tracking, SeaJourney
+            takes you from days onboard to a signed seatime record.
           </p>
-
-          <div className="mt-10 flex flex-col items-center justify-center gap-3 sm:flex-row">
-            <PrimaryCta href="https://apps.apple.com/gb/app/seajourney/id6751553072" external tone="violet">
-              Download iOS App
-            </PrimaryCta>
-            <SecondaryCta href="#membership">Explore Web Portal</SecondaryCta>
-          </div>
         </div>
 
-        {/* Storyboard: phone → cloud → web */}
-        <SyncStoryboard />
+        <SeatimeFlowVisual />
 
-        {/* Three key platform benefits */}
-        <div className="mx-auto mt-12 grid max-w-5xl gap-5 md:grid-cols-3">
-          {platformBenefits.map((b, i) => (
-            <motion.div
-              key={b.title}
-              initial={{ opacity: 0, y: 16 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, margin: '-40px' }}
-              transition={{ duration: 0.35, delay: i * 0.06 }}
-              onMouseMove={(e) => {
-                const t = e.currentTarget as HTMLElement;
-                const r = t.getBoundingClientRect();
-                t.style.setProperty('--wk-mx', `${e.clientX - r.left}px`);
-                t.style.setProperty('--wk-my', `${e.clientY - r.top}px`);
-              }}
-              className="wk-card-hover wk-card-accent-top rounded-2xl p-6 text-center"
-              style={{
-                backgroundColor: 'var(--wk-card)',
-                border: '1px solid var(--wk-line)',
-                ['--wk-card-accent' as string]: b.accent,
-                ['--wk-card-glow' as string]: b.accent,
-              } as React.CSSProperties}
-            >
-              <div
-                className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-xl"
-                style={{
-                  backgroundColor: 'color-mix(in srgb, ' + b.accent + ' 14%, transparent)',
-                  color: b.accent,
-                }}
-              >
-                <b.icon className="h-5 w-5" />
-              </div>
-              <h3 className="mt-4 text-base font-semibold" style={{ color: 'var(--wk-text)' }}>
-                {b.title}
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed" style={{ color: 'var(--wk-text-soft)' }}>
-                {b.desc}
-              </p>
-            </motion.div>
-          ))}
+        <div className="mt-12 flex flex-col items-center justify-center gap-3 sm:flex-row">
+          <PrimaryCta href="/signup">Start free</PrimaryCta>
+          <SecondaryCta href="#mobile-app">Get the mobile app</SecondaryCta>
         </div>
+      </div>
+    </section>
+  );
+}
 
-        <div
-          className="mx-auto mt-10 flex max-w-3xl items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-medium"
-          style={{
-            backgroundColor: 'var(--wk-accent-soft)',
-            color: 'var(--wk-accent)',
-            border: '1px solid var(--wk-accent-ring)',
-          }}
+// ---------------------------------------------------------------------------
+// Section: Mobile apps — iOS + Android
+// ---------------------------------------------------------------------------
+
+const IOS_APP_URL = 'https://apps.apple.com/gb/app/seajourney/id6751553072';
+const ANDROID_APP_URL =
+  'https://play.google.com/apps/internaltest/4701575652585709401';
+
+function AppleGlyph({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <path d="M16.37 12.73c-.03-2.12 1.73-3.14 1.81-3.19-1-1.45-2.54-1.65-3.08-1.67-1.31-.13-2.56.77-3.22.77-.67 0-1.7-.75-2.8-.73-1.44.02-2.77.84-3.51 2.13-1.5 2.6-.38 6.45 1.08 8.56.71 1.03 1.56 2.19 2.68 2.15 1.08-.04 1.48-.69 2.79-.69 1.3 0 1.67.69 2.81.67 1.16-.02 1.9-1.05 2.61-2.09.82-1.2 1.16-2.36 1.18-2.42-.03-.01-2.26-.87-2.29-3.44zM14.3 6.55c.59-.72.99-1.71.88-2.7-.85.03-1.88.57-2.49 1.28-.55.63-1.03 1.64-.9 2.6.95.07 1.92-.48 2.51-1.18z" />
+    </svg>
+  );
+}
+
+function PlayGlyph({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <path d="M3.577 2.91A1.5 1.5 0 0 0 3 4.252v15.496a1.5 1.5 0 0 0 2.288 1.276l14.07-7.748a1.5 1.5 0 0 0 0-2.552L5.288 2.976A1.5 1.5 0 0 0 3.577 2.91z" />
+    </svg>
+  );
+}
+
+function StoreOutlineLink({
+  href,
+  label,
+  sublabel,
+  icon,
+  color,
+  soft,
+}: {
+  href: string;
+  label: string;
+  sublabel: string;
+  icon: ReactNode;
+  color: string;
+  soft: string;
+}) {
+  return (
+    <Link
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="wk-btn-outline group inline-flex min-w-[220px] items-center gap-3 rounded-2xl border-2 bg-transparent px-5 py-3.5 text-left"
+      style={
+        {
+          color,
+          borderColor: color,
+          ['--wk-cta-color']: color,
+          ['--wk-cta-soft']: soft,
+        } as CSSProperties
+      }
+    >
+      <span
+        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+        style={{
+          backgroundColor: soft,
+          color,
+        }}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0">
+        <span
+          className="block text-[11px] font-medium uppercase tracking-wider opacity-80"
         >
-          <ArrowRight className="h-4 w-4" />
-          Log on mobile, manage on web. Your data syncs seamlessly.
+          {sublabel}
+        </span>
+        <span className="mt-0.5 block text-base font-semibold leading-none">
+          {label}
+        </span>
+      </span>
+      <ArrowRight className="ml-auto h-4 w-4 shrink-0 opacity-70 transition-transform group-hover:translate-x-0.5" />
+    </Link>
+  );
+}
+
+function MobileApps() {
+  return (
+    <section
+      id="mobile-app"
+      className="relative overflow-hidden py-24 sm:py-32"
+      style={{ backgroundColor: 'var(--wk-bg)' }}
+    >
+      <div className="pointer-events-none absolute inset-0">
+        <div
+          className="wk-floaty absolute -left-24 top-10 h-[320px] w-[320px] rounded-full blur-3xl"
+          style={{ backgroundColor: 'var(--wk-apple-soft)', opacity: 0.9 }}
+        />
+        <div
+          className="wk-floaty-delay absolute -right-20 bottom-8 h-[280px] w-[280px] rounded-full blur-3xl"
+          style={{ backgroundColor: 'var(--wk-android-soft)', opacity: 0.95 }}
+        />
+      </div>
+
+      <div className="container relative mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-3xl text-center">
+          <Eyebrow icon={Smartphone} accent>
+            Mobile apps
+          </Eyebrow>
+          <motion.h2
+            initial={{ opacity: 0, y: 14 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, margin: '-40px' }}
+            transition={{ duration: 0.4 }}
+            className="font-headline mt-4 text-3xl font-bold tracking-tight sm:text-4xl lg:text-5xl"
+            style={{ color: 'var(--wk-text)' }}
+          >
+            SeaJourney on{' '}
+            <span style={{ color: 'var(--wk-apple)' }}>iPhone</span>
+            {' & '}
+            <span style={{ color: 'var(--wk-android)' }}>Android</span>
+          </motion.h2>
+          <motion.p
+            initial={{ opacity: 0, y: 12 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, margin: '-40px' }}
+            transition={{ duration: 0.4, delay: 0.06 }}
+            className="mx-auto mt-5 max-w-2xl text-lg"
+            style={{ color: 'var(--wk-text-soft)' }}
+          >
+            Log vessel states from your phone at sea — then pick up the same
+            record on the web for sign-offs, exports, and career paperwork.
+          </motion.p>
         </div>
+
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, margin: '-40px' }}
+          transition={{ duration: 0.4, delay: 0.1 }}
+          className="mx-auto mt-12 flex max-w-2xl flex-col items-stretch justify-center gap-4 sm:flex-row sm:items-center"
+        >
+          <StoreOutlineLink
+            href={IOS_APP_URL}
+            sublabel="Download on the"
+            label="App Store"
+            color="var(--wk-apple)"
+            soft="var(--wk-apple-soft)"
+            icon={<AppleGlyph className="h-6 w-6" />}
+          />
+          <StoreOutlineLink
+            href={ANDROID_APP_URL}
+            sublabel="Get it on"
+            label="Google Play"
+            color="var(--wk-android)"
+            soft="var(--wk-android-soft)"
+            icon={<PlayGlyph className="h-6 w-6" />}
+          />
+        </motion.div>
+
+        <p
+          className="mx-auto mt-8 max-w-xl text-center text-sm"
+          style={{ color: 'var(--wk-text-muted)' }}
+        >
+          Free to download · Offline-friendly logging · Syncs with your web account
+        </p>
       </div>
     </section>
   );
@@ -1277,394 +1417,270 @@ function AllFeaturesTeaser() {
 }
 
 // ---------------------------------------------------------------------------
-// Storyboard: phone (log) → cloud (sync) → web (dashboard)
+// Seatime flow visual — log → request → proof
 // ---------------------------------------------------------------------------
 
-function SyncStoryboard() {
+function SeatimeFlowVisual() {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 24 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: '-60px' }}
-      transition={{ duration: 0.55 }}
-      className="mx-auto mt-16 max-w-6xl"
-    >
-      {/* Stage labels (numbered) shown above the storyboard */}
-      <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {[
-          { n: '01', label: 'Log on mobile' },
-          { n: '02', label: 'Sync to cloud' },
-          { n: '03', label: 'Manage on web' },
-        ].map((s) => (
-          <div
-            key={s.n}
-            className="flex items-center justify-center gap-2 text-[11px] font-bold uppercase tracking-widest"
-            style={{ color: 'var(--wk-text-muted)' }}
-          >
-            <span
-              className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[10px]"
-              style={{
-                backgroundColor: 'var(--wk-accent-soft)',
-                color: 'var(--wk-accent)',
-                border: '1px solid var(--wk-accent-ring)',
-              }}
-            >
-              {s.n}
-            </span>
-            <span>{s.label}</span>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid items-center gap-8 md:grid-cols-[1fr_auto_1.4fr_auto_2fr] md:gap-3">
-        <PhoneStage />
-        <FlowConnector />
-        <CloudStage />
-        <FlowConnector />
-        <WebStage />
-      </div>
-    </motion.div>
-  );
-}
-
-function FlowConnector() {
-  return (
-    <div className="hidden md:flex md:items-center md:justify-center">
-      <div className="relative flex w-full min-w-12 items-center">
-        <span
-          className="inline-flex h-2 w-2 flex-none rounded-full"
-          style={{
-            backgroundColor: 'var(--wk-accent)',
-            boxShadow: '0 0 0 4px color-mix(in srgb, var(--wk-accent) 18%, transparent)',
-          }}
-        />
-        <span className="wk-flow-line mx-2 flex-1" />
-        <span
-          className="inline-flex h-2 w-2 flex-none rounded-full"
-          style={{
-            backgroundColor: 'var(--wk-accent)',
-            boxShadow: '0 0 0 4px color-mix(in srgb, var(--wk-accent) 18%, transparent)',
-          }}
-        />
+    <div className="mx-auto mt-14 max-w-5xl">
+      <div className="grid items-stretch gap-4 md:grid-cols-[1fr_auto_1fr_auto_1fr] md:gap-2">
+        <FlowStageLog />
+        <FlowConnectorArrow label="then" />
+        <FlowStageRequest />
+        <FlowConnectorArrow label="then" />
+        <FlowStageProof />
       </div>
     </div>
   );
 }
 
-function PhoneStage() {
+function FlowConnectorArrow({ label }: { label: string }) {
   return (
-    <div className="mx-auto w-full max-w-[260px]">
+    <div className="hidden items-center justify-center md:flex">
+      <div className="flex flex-col items-center gap-1 px-1">
+        <span
+          className="text-[9px] font-bold uppercase tracking-widest"
+          style={{ color: 'var(--wk-text-muted)' }}
+        >
+          {label}
+        </span>
+        <div className="flex w-10 items-center">
+          <span className="wk-flow-line h-px flex-1" />
+          <span
+            className="ml-0.5 inline-block h-0 w-0 border-y-[4px] border-y-transparent border-l-[6px]"
+            style={{ borderLeftColor: 'var(--wk-accent)' }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FlowStageShell({
+  eyebrow,
+  children,
+  showConnector = true,
+}: {
+  eyebrow: string;
+  children: ReactNode;
+  showConnector?: boolean;
+}) {
+  return (
+    <div className="flex flex-col">
       <div
-        className="relative overflow-hidden rounded-[36px] p-2"
+        className="mb-2 text-center text-[10px] font-bold uppercase tracking-widest md:text-left"
+        style={{ color: 'var(--wk-text-muted)' }}
+      >
+        {eyebrow}
+      </div>
+      <div
+        className="flex min-h-[210px] flex-1 flex-col overflow-hidden rounded-2xl p-3"
         style={{
           backgroundColor: 'var(--wk-bg-raised)',
           border: '1px solid var(--wk-line-strong)',
-          boxShadow: 'var(--wk-shadow-lg), 0 0 0 6px color-mix(in srgb, var(--wk-accent) 8%, transparent)',
+          boxShadow: 'var(--wk-shadow-md)',
         }}
       >
-        {/* Notch */}
-        <div className="flex justify-center pb-1.5 pt-2">
-          <span
-            className="block h-1.5 w-16 rounded-full"
-            style={{ backgroundColor: 'var(--wk-line-strong)' }}
-          />
-        </div>
-
-        <div
-          className="overflow-hidden rounded-[26px]"
-          style={{ backgroundColor: 'var(--wk-card)', border: '1px solid var(--wk-line)' }}
-        >
-          {/* Status bar */}
-          <div
-            className="flex items-center justify-between px-4 py-2 text-[10px] font-semibold tabular-nums"
-            style={{ color: 'var(--wk-text-muted)' }}
-          >
-            <span>09:41</span>
-            <span className="flex items-center gap-1">
-              <span
-                className="inline-block h-1 w-1 rounded-full"
-                style={{ backgroundColor: 'var(--wk-good)' }}
-              />
-              5G
-            </span>
-          </div>
-
-          {/* App header */}
-          <div
-            className="flex items-center gap-2 px-4 pb-2"
-            style={{ color: 'var(--wk-text)' }}
-          >
+        {children}
+      </div>
+      {showConnector ? (
+        <div className="my-3 flex justify-center md:hidden">
+          <div className="flex flex-col items-center gap-1">
+            <span className="wk-flow-line h-6 w-px" />
             <span
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg"
-              style={{ backgroundColor: 'var(--wk-accent-soft)', color: 'var(--wk-accent)' }}
-            >
-              <Anchor className="h-3.5 w-3.5" />
-            </span>
-            <div className="flex-1">
-              <div className="text-[11px] font-bold">Log Sea Time</div>
-              <div className="text-[10px]" style={{ color: 'var(--wk-text-muted)' }}>
-                M/Y Sea Journey
-              </div>
-            </div>
-          </div>
-
-          {/* Form fields */}
-          <div className="space-y-2 px-3 pb-3">
-            {[
-              { label: 'Date', value: 'Today · 14 Apr' },
-              { label: 'Location', value: 'Palma de Mallorca' },
-              { label: 'State', value: 'Underway' },
-            ].map((row) => (
-              <div
-                key={row.label}
-                className="rounded-xl px-3 py-2"
-                style={{
-                  backgroundColor: 'var(--wk-bg-subtle)',
-                  border: '1px solid var(--wk-line)',
-                }}
-              >
-                <div
-                  className="text-[9px] font-semibold uppercase tracking-wider"
-                  style={{ color: 'var(--wk-text-muted)' }}
-                >
-                  {row.label}
-                </div>
-                <div className="text-[11px] font-semibold" style={{ color: 'var(--wk-text)' }}>
-                  {row.value}
-                </div>
-              </div>
-            ))}
-
-            {/* CTA button */}
-            <div
-              className="mt-1 flex items-center justify-center gap-1.5 rounded-xl py-2 text-[11px] font-semibold text-white"
-              style={{
-                background: 'linear-gradient(135deg, var(--wk-accent) 0%, var(--wk-accent-strong) 100%)',
-                boxShadow: 'var(--wk-glow)',
-              }}
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Log entry
-            </div>
-
-            {/* Sync chip */}
-            <div
-              className="flex items-center justify-center gap-1.5 rounded-full py-1 text-[10px] font-semibold"
-              style={{ color: 'var(--wk-good)' }}
-            >
-              <span className="wk-pulse-ring relative inline-flex">
-                <span
-                  className="relative inline-block h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: 'var(--wk-good)' }}
-                />
-              </span>
-              Synced just now
-            </div>
+              className="inline-block h-0 w-0 border-x-[4px] border-x-transparent border-t-[6px]"
+              style={{ borderTopColor: 'var(--wk-accent)' }}
+            />
           </div>
         </div>
-      </div>
-
-      {/* Mobile-only connector to next stage */}
-      <div className="my-4 flex justify-center md:hidden">
-        <div className="wk-flow-line h-12 w-px rotate-90" />
-      </div>
+      ) : null}
     </div>
   );
 }
 
-function CloudStage() {
+function FlowStageLog() {
   return (
-    <div className="relative mx-auto flex w-full max-w-[260px] flex-col items-center">
-      <div className="relative flex h-44 w-44 items-center justify-center">
-        {/* Concentric pulse rings */}
-        <span className="wk-cloud-pulse absolute inset-0" />
-        {/* Glass orb */}
-        <div
-          className="relative flex h-32 w-32 items-center justify-center rounded-full"
-          style={{
-            background:
-              'radial-gradient(circle at 30% 25%, color-mix(in srgb, var(--wk-accent) 25%, transparent), transparent 60%), var(--wk-bg-raised)',
-            border: '1px solid var(--wk-line-strong)',
-            boxShadow:
-              '0 20px 50px -20px color-mix(in srgb, var(--wk-accent) 35%, transparent), inset 0 -8px 20px color-mix(in srgb, var(--wk-accent) 18%, transparent)',
-            color: 'var(--wk-accent)',
-          }}
+    <FlowStageShell eyebrow="01 · Log">
+      <div className="flex items-center gap-2 px-1 pb-2" style={{ color: 'var(--wk-text)' }}>
+        <span
+          className="inline-flex h-7 w-7 items-center justify-center rounded-lg"
+          style={{ backgroundColor: 'var(--wk-accent-soft)', color: 'var(--wk-accent)' }}
         >
-          <UploadCloud className="h-10 w-10" strokeWidth={1.5} />
+          <Calendar className="h-3.5 w-3.5" />
+        </span>
+        <div className="min-w-0">
+          <div className="text-[11px] font-bold">Sea service log</div>
+          <div className="text-[10px]" style={{ color: 'var(--wk-text-muted)' }}>
+            You or your vessel
+          </div>
         </div>
       </div>
 
-      <div className="mt-3 flex flex-col items-center gap-1 text-center">
+      <div className="space-y-1.5">
+        {[
+          { day: '12 Apr', state: 'Underway', who: 'You' },
+          { day: '13 Apr', state: 'At anchor', who: 'Vessel' },
+          { day: '14 Apr', state: 'Underway', who: 'AIS' },
+        ].map((row) => (
+          <div
+            key={row.day}
+            className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2"
+            style={{
+              backgroundColor: 'var(--wk-bg-subtle)',
+              border: '1px solid var(--wk-line)',
+            }}
+          >
+            <div>
+              <div className="text-[10px] font-semibold" style={{ color: 'var(--wk-text)' }}>
+                {row.day}
+              </div>
+              <div className="text-[9px]" style={{ color: 'var(--wk-text-muted)' }}>
+                {row.state}
+              </div>
+            </div>
+            <span
+              className="rounded-full px-2 py-0.5 text-[9px] font-semibold"
+              style={{
+                backgroundColor:
+                  row.who === 'You'
+                    ? 'var(--wk-accent-soft)'
+                    : 'color-mix(in srgb, #10b981 14%, transparent)',
+                color: row.who === 'You' ? 'var(--wk-accent)' : '#10b981',
+              }}
+            >
+              {row.who}
+            </span>
+          </div>
+        ))}
+      </div>
+    </FlowStageShell>
+  );
+}
+
+function FlowStageRequest() {
+  return (
+    <FlowStageShell eyebrow="02 · Request">
+      <div className="flex items-center gap-2 px-1 pb-2" style={{ color: 'var(--wk-text)' }}>
         <span
-          className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-widest"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-lg"
+          style={{ backgroundColor: 'var(--wk-accent-2-soft)', color: 'var(--wk-accent-2)' }}
+        >
+          <Send className="h-3.5 w-3.5" />
+        </span>
+        <div className="min-w-0">
+          <div className="text-[11px] font-bold">Testimonial request</div>
+          <div className="text-[10px]" style={{ color: 'var(--wk-text-muted)' }}>
+            To Capt. Rivera
+          </div>
+        </div>
+      </div>
+
+      <div
+        className="flex flex-1 flex-col rounded-xl p-3"
+        style={{
+          backgroundColor: 'var(--wk-bg-subtle)',
+          border: '1px solid var(--wk-line)',
+        }}
+      >
+        <div className="text-[10px]" style={{ color: 'var(--wk-text-muted)' }}>
+          Seatime to sign
+        </div>
+        <div className="mt-1 text-lg font-bold tabular-nums" style={{ color: 'var(--wk-text)' }}>
+          86 days
+        </div>
+        <div className="mt-1 text-[10px]" style={{ color: 'var(--wk-text-soft)' }}>
+          M/Y Aurora · Deck · Mar–Jun
+        </div>
+        <div
+          className="mt-auto flex items-center justify-center gap-1.5 rounded-lg py-2 text-[11px] font-semibold text-white"
           style={{
+            marginTop: '0.75rem',
+            background:
+              'linear-gradient(135deg, var(--wk-accent-2) 0%, color-mix(in srgb, var(--wk-accent-2) 70%, #0f766e) 100%)',
+          }}
+        >
+          <Send className="h-3 w-3" />
+          Send request
+        </div>
+      </div>
+    </FlowStageShell>
+  );
+}
+
+function FlowStageProof() {
+  return (
+    <FlowStageShell eyebrow="03 · Proof" showConnector={false}>
+      <div className="flex items-center gap-2 px-1 pb-2" style={{ color: 'var(--wk-text)' }}>
+        <span
+          className="inline-flex h-7 w-7 items-center justify-center rounded-lg"
+          style={{ backgroundColor: 'var(--wk-good-soft)', color: 'var(--wk-good)' }}
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+        </span>
+        <div className="min-w-0">
+          <div className="text-[11px] font-bold">Signed seatime</div>
+          <div className="text-[10px]" style={{ color: 'var(--wk-text-muted)' }}>
+            Ready to export
+          </div>
+        </div>
+      </div>
+
+      <div
+        className="flex flex-1 flex-col rounded-xl p-3"
+        style={{
+          backgroundColor: 'var(--wk-bg-subtle)',
+          border: '1px solid var(--wk-line)',
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold" style={{ color: 'var(--wk-text)' }}>
+            Digital testimonial
+          </span>
+          <span
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-semibold"
+            style={{ backgroundColor: 'var(--wk-good-soft)', color: 'var(--wk-good)' }}
+          >
+            <CheckCircle2 className="h-3 w-3" />
+            Signed
+          </span>
+        </div>
+        <div className="mt-3 space-y-1.5 text-[10px]" style={{ color: 'var(--wk-text-soft)' }}>
+          <div className="flex justify-between gap-2">
+            <span>Captain</span>
+            <span className="font-semibold" style={{ color: 'var(--wk-text)' }}>
+              A. Rivera
+            </span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span>Vessel</span>
+            <span className="font-semibold" style={{ color: 'var(--wk-text)' }}>
+              M/Y Aurora
+            </span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span>Sea time</span>
+            <span className="font-semibold" style={{ color: 'var(--wk-text)' }}>
+              86 days
+            </span>
+          </div>
+        </div>
+        <div
+          className="mt-auto flex items-center justify-center gap-1.5 rounded-lg py-2 text-[11px] font-semibold"
+          style={{
+            marginTop: '0.75rem',
             backgroundColor: 'var(--wk-accent-soft)',
             color: 'var(--wk-accent)',
             border: '1px solid var(--wk-accent-ring)',
           }}
         >
-          <Shield className="h-3 w-3" /> Encrypted sync
-        </span>
-        <p className="text-xs" style={{ color: 'var(--wk-text-muted)' }}>
-          End-to-end · MCA-ready
-        </p>
+          <Download className="h-3 w-3" />
+          Export MCA PDF
+        </div>
       </div>
-
-      <div className="my-4 flex justify-center md:hidden">
-        <div className="wk-flow-line h-12 w-px rotate-90" />
-      </div>
-    </div>
+    </FlowStageShell>
   );
 }
 
-function WebStage() {
-  return (
-    <div className="mx-auto w-full">
-      <div
-        className="overflow-hidden rounded-2xl"
-        style={{
-          backgroundColor: 'var(--wk-bg-raised)',
-          border: '1px solid var(--wk-line-strong)',
-          boxShadow: 'var(--wk-shadow-lg)',
-        }}
-      >
-        {/* Browser chrome */}
-        <div
-          className="flex items-center gap-2 px-4 py-2.5"
-          style={{ borderBottom: '1px solid var(--wk-line)' }}
-        >
-          <span className="flex gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: '#ef4444' }} />
-            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: '#f59e0b' }} />
-            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: '#10b981' }} />
-          </span>
-          <div
-            className="ml-2 flex h-6 flex-1 items-center gap-1.5 rounded-md px-2 text-[11px]"
-            style={{
-              backgroundColor: 'var(--wk-bg-subtle)',
-              color: 'var(--wk-text-muted)',
-              border: '1px solid var(--wk-line)',
-            }}
-          >
-            <Shield className="h-3 w-3" style={{ color: 'var(--wk-good)' }} />
-            seajourney.app/dashboard
-          </div>
-        </div>
-
-        {/* Dashboard preview */}
-        <div className="grid gap-3 p-4 sm:grid-cols-3">
-          {/* Total card */}
-          <div
-            className="rounded-xl p-3"
-            style={{
-              backgroundColor: 'var(--wk-card)',
-              border: '1px solid var(--wk-line)',
-            }}
-          >
-            <div className="flex items-center justify-between">
-              <span
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg"
-                style={{ backgroundColor: 'var(--wk-accent-soft)', color: 'var(--wk-accent)' }}
-              >
-                <Waves className="h-3.5 w-3.5" />
-              </span>
-              <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: 'var(--wk-text-muted)' }}>
-                This Month
-              </span>
-            </div>
-            <div className="mt-3 text-2xl font-bold tabular-nums" style={{ color: 'var(--wk-text)' }}>
-              28d 04h
-            </div>
-            <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold" style={{ color: 'var(--wk-good)' }}>
-              <TrendingUp className="h-3 w-3" /> +12% vs last
-            </div>
-          </div>
-
-          {/* Mini chart */}
-          <div
-            className="rounded-xl p-3"
-            style={{
-              backgroundColor: 'var(--wk-card)',
-              border: '1px solid var(--wk-line)',
-            }}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: 'var(--wk-text-muted)' }}>
-                Sea time
-              </span>
-              <span className="text-[10px] font-semibold" style={{ color: 'var(--wk-text-soft)' }}>
-                12 wks
-              </span>
-            </div>
-            <div className="mt-3 flex h-14 items-end justify-between gap-1">
-              {[40, 60, 75, 55, 70, 90, 65, 80, 100, 70, 85, 95].map((h, i) => (
-                <span
-                  key={i}
-                  className="wk-bar w-full rounded-sm"
-                  style={{
-                    height: `${h}%`,
-                    backgroundColor: i === 11
-                      ? 'var(--wk-accent)'
-                      : 'color-mix(in srgb, var(--wk-accent) 35%, transparent)',
-                    animationDelay: `${i * 60}ms`,
-                  }}
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* Latest entry */}
-          <div
-            className="rounded-xl p-3"
-            style={{
-              backgroundColor: 'var(--wk-card)',
-              border: '1px solid var(--wk-line)',
-            }}
-          >
-            <div className="flex items-center justify-between">
-              <span
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg"
-                style={{
-                  backgroundColor: 'color-mix(in srgb, #10b981 14%, transparent)',
-                  color: '#10b981',
-                }}
-              >
-                <Ship className="h-3.5 w-3.5" />
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                style={{ backgroundColor: 'var(--wk-good-soft)', color: 'var(--wk-good)' }}
-              >
-                Live
-              </span>
-            </div>
-            <div className="mt-3 text-sm font-bold" style={{ color: 'var(--wk-text)' }}>
-              Palma de Mallorca
-            </div>
-            <div className="text-[11px]" style={{ color: 'var(--wk-text-muted)' }}>
-              Just now · Underway · 8h 12m
-            </div>
-          </div>
-        </div>
-
-        <div
-          className="flex items-center justify-between px-4 py-2.5 text-[11px]"
-          style={{ borderTop: '1px solid var(--wk-line)', color: 'var(--wk-text-muted)' }}
-        >
-          <span>
-            Total sea time · <strong style={{ color: 'var(--wk-text)' }}>28d 04h</strong>
-          </span>
-          <span
-            className="inline-flex items-center gap-1 font-semibold"
-            style={{ color: 'var(--wk-accent)' }}
-          >
-            <Download className="h-3 w-3" />
-            Export MCA PDF
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Section 3: Visa Tracker (original Features section)
@@ -6008,43 +6024,122 @@ type PlanSummary = {
 
 const crewPlans: PlanSummary[] = [
   {
-    name: 'Crew Standard', price: catalogMonthlyPriceLabel('standard'), suffix: '/ month',
+    name: 'Crew Standard',
+    price: catalogMonthlyPriceLabel('standard'),
+    suffix: '/ month',
     tagline: 'Essential sea time tracking for maritime professionals.',
-    features: ['Unlimited sea time logging', 'Up to 3 vessels', 'MCA compliant calculations', 'PDF testimonials', 'Direct digital sign-offs'],
-    accent: '#0ea5e9', icon: Shield,
+    features: [
+      'Unlimited sea time logging',
+      'Up to 3 vessels',
+      'MCA compliant sea time calculations',
+      'PDF export of digital testimonials',
+      'Direct digital sign-offs',
+    ],
+    accent: '#0ea5e9',
+    icon: Shield,
   },
   {
-    name: 'Crew Premium', price: catalogMonthlyPriceLabel('premium'), suffix: '/ month',
+    name: 'Crew Premium',
+    price: catalogMonthlyPriceLabel('premium'),
+    suffix: '/ month',
     tagline: 'Advanced logging and documentation for career progression.',
-    features: ['All Crew Standard features', 'Unlimited vessels', 'Passage log book', 'Bridge watch log', 'Excel / CSV exports', 'Visa tracker'],
-    accent: '#8b5cf6', icon: Zap, highlight: true,
+    features: [
+      'All Crew Standard features',
+      'Unlimited vessels',
+      'Passage log book',
+      'Bridge watch log',
+      'AIS history import & live tracking',
+      'Multi-format exports (Excel, CSV)',
+      'Visa tracker',
+      'Request sea time access',
+    ],
+    accent: '#8b5cf6',
+    icon: Zap,
+    highlight: true,
   },
   {
-    name: 'Crew Professional', price: catalogMonthlyPriceLabel('professional'), suffix: '/ month',
+    name: 'Crew Professional',
+    price: catalogMonthlyPriceLabel('professional'),
+    suffix: '/ month',
     tagline: 'Complete maritime career management and certification tracking.',
-    features: ['All Crew Premium features', 'Advanced analytics', 'GPS passage tracking', 'AIS auto vessel states', 'Direct MCA submissions'],
-    accent: '#10b981', icon: TrendingUp,
+    features: [
+      'All Crew Premium features',
+      'Advanced analytics',
+      'GPS passage tracking',
+      'Direct MCA submissions & approvals',
+    ],
+    accent: '#10b981',
+    icon: TrendingUp,
   },
 ];
 
 const vesselPlans: PlanSummary[] = [
   {
-    name: 'Vessel Standard', price: catalogMonthlyPriceLabel('vessel_lite'), suffix: '/ month',
+    name: 'Vessel Standard',
+    price: catalogMonthlyPriceLabel('vessel_lite'),
+    suffix: '/ month',
     tagline: 'Essential vessel management for small operations.',
-    features: ['Single vessel', 'Crew assignments', 'Vessel state tracking', 'Digital testimonial approvals'],
-    accent: '#0ea5e9', icon: Shield,
+    features: [
+      'Single vessel',
+      'Crew management & assignments',
+      'Vessel state tracking',
+      'Digital testimonial approvals',
+      'Crew sea time verification',
+      'Support and feedback',
+    ],
+    accent: '#0ea5e9',
+    icon: Shield,
   },
   {
-    name: 'Vessel Premium', price: catalogMonthlyPriceLabel('vessel_basic'), suffix: '/ month',
-    tagline: 'Advanced vessel management for growing operations.',
-    features: ['All Standard features', 'Advanced crew analytics', 'AI form builder', 'Watch schedules', 'Onboard tracker', 'Vessel linked role accounts', 'Priority support'],
-    accent: '#8b5cf6', icon: Zap, highlight: true,
+    name: 'Vessel Premium',
+    price: catalogMonthlyPriceLabel('vessel_basic'),
+    suffix: '/ month',
+    tagline: 'AIS, passage tools, and Premium management for growing programmes.',
+    features: [
+      'All Standard features',
+      'Passage logbook & tracks map',
+      'AIS history import & live tracking',
+      'Watch schedules',
+      'Advanced crew analytics',
+      'AI form builder',
+      'Onboard crew tracker',
+      'Vessel linked role accounts',
+      'Priority support',
+    ],
+    accent: '#8b5cf6',
+    icon: Zap,
+    highlight: true,
   },
   {
-    name: 'Vessel Professional', price: catalogMonthlyPriceLabel('vessel_pro'), suffix: '/ month',
-    tagline: 'Complete vessel management solution.',
-    features: ['Multiple role assignments', 'All Premium features', 'Generate crew documents', 'End-to-end sign-off cycle: vessel → captain → crew', 'Free crew accounts while actively tracking this vessel'],
-    accent: '#10b981', icon: TrendingUp,
+    name: 'Vessel Professional',
+    price: catalogMonthlyPriceLabel('vessel_pro'),
+    suffix: '/ month',
+    tagline: 'Full operational toolkit for larger programmes.',
+    features: [
+      'All Premium features',
+      'Multiple role assignments',
+      'Generate documents & applications for crew',
+      'End-to-end sign-off cycle: vessel → captain → crew',
+      'Free crew accounts while actively tracking this vessel',
+    ],
+    accent: '#10b981',
+    icon: TrendingUp,
+  },
+  {
+    name: 'Vessel Fleet',
+    price: catalogMonthlyPriceLabel('vessel_fleet'),
+    suffix: '/ month',
+    tagline: 'Enterprise fleet management for multi-yacht operations.',
+    features: [
+      'Up to 3 vessels included',
+      'All Professional features',
+      '£50 per additional vessel',
+      'Unlimited crew members',
+      'Dedicated account manager',
+      '24/7 priority support',
+    ],
+    accent: '#f59e0b',
+    icon: Ship,
   },
 ];
 
@@ -6053,7 +6148,11 @@ const freeAppTier = {
   price: 'Free',
   suffix: 'forever',
   tagline: 'Download the app and start logging sea time at no cost — no web subscription required.',
-  features: ['Sea time logging on iPhone', 'Basic PDF exports', 'Digital testimonial requests'],
+  features: [
+    'Sea time logging on iPhone & Android',
+    'Basic PDF exports',
+    'Digital testimonial requests',
+  ],
   accent: '#64748b',
   href: 'https://apps.apple.com/gb/app/seajourney/id6751553072',
 };
@@ -6111,12 +6210,7 @@ function Membership() {
           </div>
         </div>
 
-        <div
-          className={cn(
-            'mx-auto mt-12 grid max-w-6xl items-stretch gap-5',
-            tab === 'crew' ? 'md:grid-cols-2 xl:grid-cols-4' : 'md:grid-cols-3',
-          )}
-        >
+        <div className="mx-auto mt-12 grid max-w-6xl items-stretch gap-5 md:grid-cols-2 xl:grid-cols-4">
           {tab === 'crew' && (
             <motion.div
               key="free-app"
@@ -6440,7 +6534,7 @@ function FinalCTA() {
           </div>
 
           <p className="mt-5 text-xs" style={{ color: 'var(--wk-text-muted)' }}>
-            Free to start · iOS + web · Built for yacht crew
+            Free to start · iOS + Android + web · Built for yacht crew
           </p>
         </div>
       </div>
@@ -6477,6 +6571,7 @@ function WkFooter() {
               links={[
                 { href: '/how-to-use', label: 'How it works' },
                 { href: '/features', label: 'All features' },
+                { href: '/#mobile-app', label: 'Mobile apps' },
                 { href: '/voyage-map', label: 'Voyage map' },
                 { href: '/for-vessels', label: 'For vessels' },
                 { href: '/roadmap', label: 'Roadmap' },

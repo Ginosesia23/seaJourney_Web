@@ -318,7 +318,7 @@ export async function assertVesselCanAttachCrewRecord(
 export async function assertCanViewCrewRecordDocument(args: {
   actorUserId: string;
   crewUserId: string;
-  vesselId: string;
+  vesselId: string | null;
   uploadedByUserId: string;
 }): Promise<{ ok: true } | { error: NextResponse }> {
   const { actorUserId, crewUserId, vesselId, uploadedByUserId } = args;
@@ -335,7 +335,7 @@ export async function assertCanViewCrewRecordDocument(args: {
   const role = String(actor?.role || '').toLowerCase();
   if (role === 'admin') return { ok: true };
 
-  if (role === 'vessel') {
+  if (role === 'vessel' && vesselId) {
     const { data: vessel } = await supabaseAdmin
       .from('vessels')
       .select('id')

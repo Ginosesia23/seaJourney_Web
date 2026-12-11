@@ -23,7 +23,8 @@ import Link from 'next/link';
 import { useToast } from '@/hooks/use-toast';
 import { Badge } from '@/components/ui/badge';
 import type { Vessel, StateLog, UserProfile, SeaServiceRecord, DailyStatus, VesselAssignment } from '@/lib/types';
-import { calendarStateSolid } from '@/lib/calendar-state-colors';
+import { useCalendarColorStyle } from '@/components/calendar-color-style-provider';
+import { calendarStateSolid, withCalendarStateColors } from '@/lib/calendar-state-colors';
 import { hasActiveSubscription } from '@/supabase/database/subscription-helpers';
 import { isCrewLimitedNavigationRestricted } from '@/lib/crew-vessel-feature-boost';
 import { useCrewVesselFeatureBoost } from '@/contexts/crew-vessel-feature-boost-context';
@@ -94,16 +95,22 @@ const pastVesselSchema = z.object({
 
 type PastVesselFormValues = z.infer<typeof pastVesselSchema>;
 
-const vesselStates: { value: DailyStatus; label: string; color: string }[] = [
-  { value: 'underway', label: 'Underway', color: calendarStateSolid('underway') },
-  { value: 'at-anchor', label: 'At Anchor', color: calendarStateSolid('at-anchor') },
-  { value: 'in-port', label: 'Moored', color: calendarStateSolid('in-port') },
-  { value: 'on-leave', label: 'On Leave', color: calendarStateSolid('on-leave') },
-  { value: 'in-yard', label: 'In Yard', color: calendarStateSolid('in-yard') },
+const vesselStateDefs: { value: DailyStatus; label: string }[] = [
+  { value: 'underway', label: 'Underway' },
+  { value: 'at-anchor', label: 'At Anchor' },
+  { value: 'in-port', label: 'Moored' },
+  { value: 'on-leave', label: 'On Leave' },
+  { value: 'in-yard', label: 'In Yard' },
 ];
 
 export default function VesselsPage() {
   const router = useRouter();
+  const { style: calendarColorStyle, appearance: calendarAppearance, colorRevision } =
+    useCalendarColorStyle();
+  const vesselStates = useMemo(
+    () => withCalendarStateColors(vesselStateDefs, calendarColorStyle, calendarAppearance),
+    [calendarAppearance, calendarColorStyle, colorRevision],
+  );
   const [vesselStateLogs, setVesselStateLogs] = useState<Map<string, StateLog[]>>(new Map());
   const [allSeaService, setAllSeaService] = useState<SeaServiceRecord[]>([]);
   const [expandedVesselId, setExpandedVesselId] = useState<string | null>(null);

@@ -15,9 +15,10 @@
  *   5. Upsert `daily_state_logs` with `[AIS auto]` (never clobber manual /
  *      on-leave entries).
  *
- * Returning from leave resumes from the valid onboard period only — there is
- * no backfill of AIS sea-service for leave days (sync only processes today /
- * the requested logDate, and leave days already have on-leave logs).
+ * On Leave stays in force on later days until the crew member sets an onboard
+ * state. A new day with no log yet is written as on-leave, not from AIS.
+ * Returning from leave resumes from that onboard day only — there is no
+ * backfill of AIS sea-service for leave days.
  */
 
 import { getVesselAIS } from '@/lib/ais/ais-service';
@@ -124,9 +125,14 @@ export async function syncCrewStateFromAis(
       logDate,
     );
     if (!eligibility.eligible) {
-      // Ensure Onboard Tracker leave is mirrored onto today's log when needed,
-      // without creating AIS samples or underway credit.
-      if (await shouldForceOnLeaveFromOnboardTracker(userId, vesselId, logDate)) {
+      // Keep On Leave on the calendar for this day. AIS must not open a new
+      // sea-service row while the crew member is still on leave.
+      const fromOnboardTracker = await shouldForceOnLeaveFromOnboardTracker(
+        userId,
+        vesselId,
+        logDate,
+      );
+      if (eligibility.carryOnLeaveForward || fromOnboardTracker) {
         const { data: existingLeaveLog } = await supabaseAdmin
           .from('daily_state_logs')
           .select('id, state, notes')
@@ -142,11 +148,29 @@ export async function syncCrewStateFromAis(
               vessel_id: vesselId,
               date: logDate,
               state: 'on-leave',
-              notes: ONBOARD_TOGGLE_LOG_NOTE,
+              notes: fromOnboardTracker
+                ? ONBOARD_TOGGLE_LOG_NOTE
+                : 'On leave — AIS sea-service paused until an onboard state is set.',
             },
             { onConflict: 'user_id,vessel_id,date' },
           );
         }
+      }
+
+      // Drop any same-day AIS samples so a later re-aggregate cannot revive
+      // vessel underway/at-anchor onto a leave day.
+      const { error: clearSamplesErr } = await supabaseAdmin
+        .from('crew_ais_state_samples')
+        .delete()
+        .eq('user_id', userId)
+        .eq('vessel_id', vesselId)
+        .eq('sample_date', logDate);
+      if (clearSamplesErr) {
+        console.warn(
+          '[crew-ais-sync] leave sample cleanup failed',
+          userId,
+          clearSamplesErr.message,
+        );
       }
 
       await supabaseAdmin

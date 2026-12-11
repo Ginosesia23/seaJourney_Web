@@ -14,9 +14,44 @@ import { findSeaServiceDateConflicts } from '@/lib/crew-record-documents.server'
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { assertVesselCanAttachCrewRecord } from '@/lib/vessel-crew-access.server';
 
+async function assertCanManageCrewRecordDocument(
+  actorUserId: string,
+  row: { crew_user_id: unknown; vessel_id: unknown },
+): Promise<{ ok: true } | { error: NextResponse }> {
+  const { data: actor } = await supabaseAdmin
+    .from('users')
+    .select('role')
+    .eq('id', actorUserId)
+    .maybeSingle();
+  const role = String(actor?.role || '').toLowerCase();
+  if (role === 'admin') return { ok: true };
+
+  const crewUserId = String(row.crew_user_id || '');
+  const vesselId =
+    row.vessel_id != null && String(row.vessel_id).trim()
+      ? String(row.vessel_id)
+      : '';
+
+  // Crew/captain may manage documents on their own record.
+  if (
+    (role === 'crew' || role === 'captain') &&
+    crewUserId === actorUserId
+  ) {
+    return { ok: true };
+  }
+
+  if (role === 'vessel' && vesselId) {
+    return assertVesselCanAttachCrewRecord(actorUserId, crewUserId, vesselId);
+  }
+
+  return {
+    error: NextResponse.json({ error: 'Forbidden' }, { status: 403 }),
+  };
+}
+
 /**
  * PATCH /api/crew-record-documents/:id
- * Vessel managers (or admins) can update title, origin, notes, and sea-time numbers.
+ * Vessel managers, admins, or the crew member themselves can update metadata.
  */
 export async function PATCH(
   req: NextRequest,
@@ -40,11 +75,7 @@ export async function PATCH(
       return NextResponse.json({ error: 'Document not found' }, { status: 404 });
     }
 
-    const access = await assertVesselCanAttachCrewRecord(
-      auth.userId,
-      row.crew_user_id as string,
-      row.vessel_id as string,
-    );
+    const access = await assertCanManageCrewRecordDocument(auth.userId, row);
     if ('error' in access) return access.error;
 
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -107,7 +138,8 @@ export async function PATCH(
         crewUserId: row.crew_user_id as string,
         startDate: sea.value.startDate,
         endDate: sea.value.endDate,
-        vesselId: row.vessel_id as string,
+        vesselId:
+          row.vessel_id != null ? (row.vessel_id as string) : null,
         excludeDocumentId: id,
       });
       const blocking = sea.value.countsTowardCareer
@@ -147,16 +179,23 @@ export async function PATCH(
       );
     }
 
-    const { data: vessel } = await supabaseAdmin
-      .from('vessels')
-      .select('name')
-      .eq('id', row.vessel_id as string)
-      .maybeSingle();
+    let vesselName: string | null =
+      typeof row.external_vessel_name === 'string'
+        ? row.external_vessel_name
+        : null;
+    if (row.vessel_id) {
+      const { data: vessel } = await supabaseAdmin
+        .from('vessels')
+        .select('name')
+        .eq('id', row.vessel_id as string)
+        .maybeSingle();
+      vesselName = (vessel?.name as string) || vesselName;
+    }
 
     return NextResponse.json({
       document: mapCrewRecordDocumentRow(
         updated as Record<string, unknown>,
-        (vessel?.name as string) || null,
+        vesselName,
       ),
     });
   } catch (e) {
@@ -167,7 +206,7 @@ export async function PATCH(
 
 /**
  * DELETE /api/crew-record-documents/:id
- * Vessel managers (or admins) can remove a document they attached.
+ * Vessel managers, admins, or the crew member themselves can remove a document.
  */
 export async function DELETE(
   req: NextRequest,
@@ -192,11 +231,7 @@ export async function DELETE(
       return NextResponse.json({ error: 'Document not found' }, { status: 404 });
     }
 
-    const access = await assertVesselCanAttachCrewRecord(
-      auth.userId,
-      row.crew_user_id as string,
-      row.vessel_id as string,
-    );
+    const access = await assertCanManageCrewRecordDocument(auth.userId, row);
     if ('error' in access) return access.error;
 
     const { error: deleteError } = await supabaseAdmin
