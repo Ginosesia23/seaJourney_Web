@@ -35,6 +35,10 @@ export const ONBOARD_LEAVE_LOG_HORIZON_DAYS = 366;
 
 export const ONBOARD_TOGGLE_LOG_NOTE = `${ONBOARD_TOGGLE_LEAVE_MARKER} Off-board via Onboard Tracker`;
 
+/** Written by crew AIS sync when carrying leave forward / forced off-board. */
+export const AIS_LEAVE_PAUSE_LOG_NOTE =
+  'On leave — AIS sea-service paused until an onboard state is set.';
+
 /** Local calendar day — used for Onboard Tracker UI windows. */
 function todayIso(from: Date = new Date()): string {
   return format(startOfDay(from), 'yyyy-MM-dd');
@@ -536,7 +540,12 @@ export async function hasCoveringLeavePeriod(
 
 /**
  * True when AIS / daily sync should force `on-leave` for this crew today:
- * open leave period, tagged tracker leave, or an active manual off-board override.
+ * a covering leave period, or an explicit Onboard Tracker sign-off
+ * (`onboard=false` with an active `onboard_override_until`).
+ *
+ * Important: `vessel_assignments.onboard` defaults to `false`. That alone must
+ * NOT force leave — otherwise every crew never toggled "on" gets stamped
+ * on-leave by the AIS cron.
  */
 export async function shouldForceOnLeaveFromOnboardTracker(
   crewUserId: string,
@@ -556,12 +565,219 @@ export async function shouldForceOnLeaveFromOnboardTracker(
     .maybeSingle();
 
   if (error || !data) return false;
-  // Off-board without an expiry still means leave for AIS purposes.
-  if (data.onboard === false) {
-    if (!data.onboard_override_until) return true;
-    return new Date(data.onboard_override_until as string) > new Date();
+  if (data.onboard !== false || !data.onboard_override_until) return false;
+  return new Date(data.onboard_override_until as string) > new Date();
+}
+
+/**
+ * True when a daily log looks like an Onboard Tracker leave stamp that is no
+ * longer backed by a leave period or active off-board override (e.g. written
+ * when we incorrectly treated default onboard=false as leave).
+ */
+function looksLikeSystemLeaveStamp(notes: string | null | undefined): boolean {
+  if (typeof notes !== 'string') return false;
+  return (
+    notes.startsWith(ONBOARD_TOGGLE_LEAVE_MARKER) ||
+    notes === AIS_LEAVE_PAUSE_LOG_NOTE ||
+    notes.startsWith(AIS_LEAVE_PAUSE_LOG_NOTE)
+  );
+}
+
+export async function isSpuriousOnboardToggleLeaveLog(args: {
+  crewUserId: string;
+  vesselId: string;
+  dateIso: string;
+  state: string | null | undefined;
+  notes: string | null | undefined;
+}): Promise<boolean> {
+  if (args.state !== 'on-leave') return false;
+  if (!looksLikeSystemLeaveStamp(args.notes)) return false;
+  const stillForced = await shouldForceOnLeaveFromOnboardTracker(
+    args.crewUserId,
+    args.vesselId,
+    args.dateIso,
+  );
+  return !stillForced;
+}
+
+/**
+ * Admin force-resume: end every leave period that still covers or starts on/after
+ * today, delete on-leave daily logs from today forward on this vessel, and clear
+ * today's on-leave on any vessel (eligibility treats any-vessel leave as pause).
+ */
+export async function forceEndCrewLeaveForAisResume(args: {
+  crewUserId: string;
+  vesselId: string;
+  asOfIso?: string;
+}): Promise<{
+  periodsClosed: number;
+  periodsDeleted: number;
+  logsCleared: number;
+  todayDates: string[];
+}> {
+  const todayLocal = todayIso();
+  const todayUtc = todayIsoUtc();
+  // Earliest "today" so local/UTC boundary cannot leave a live on-leave row.
+  const asOf =
+    args.asOfIso ??
+    (todayLocal <= todayUtc ? todayLocal : todayUtc);
+  const todayDates = Array.from(new Set([todayLocal, todayUtc, asOf]));
+  const yesterdayIso = format(addDays(parseISO(asOf), -1), 'yyyy-MM-dd');
+
+  const { data: periods, error: periodErr } = await supabaseAdmin
+    .from('crew_leave_periods')
+    .select('id, start_date, end_date')
+    .eq('crew_user_id', args.crewUserId)
+    .eq('vessel_id', args.vesselId)
+    .gte('end_date', asOf);
+
+  if (periodErr) {
+    console.warn(
+      '[onboard-leave] force-end leave lookup failed',
+      periodErr.message,
+    );
   }
-  return false;
+
+  let periodsClosed = 0;
+  let periodsDeleted = 0;
+  for (const row of periods ?? []) {
+    const id = row.id as string;
+    const start = row.start_date as string;
+    if (start >= asOf) {
+      const { error } = await supabaseAdmin
+        .from('crew_leave_periods')
+        .delete()
+        .eq('id', id);
+      if (error) {
+        console.warn('[onboard-leave] force delete leave failed', error.message);
+        continue;
+      }
+      periodsDeleted += 1;
+    } else {
+      const { error } = await supabaseAdmin
+        .from('crew_leave_periods')
+        .update({ end_date: yesterdayIso })
+        .eq('id', id);
+      if (error) {
+        console.warn('[onboard-leave] force close leave failed', error.message);
+        continue;
+      }
+      periodsClosed += 1;
+    }
+  }
+
+  // This vessel: today forward.
+  const { data: vesselLeaveLogs, error: vesselLogsErr } = await supabaseAdmin
+    .from('daily_state_logs')
+    .select('id')
+    .eq('user_id', args.crewUserId)
+    .eq('vessel_id', args.vesselId)
+    .gte('date', asOf)
+    .eq('state', 'on-leave');
+
+  if (vesselLogsErr) {
+    console.warn(
+      '[onboard-leave] force clear leave logs lookup failed',
+      vesselLogsErr.message,
+    );
+  }
+
+  // Any vessel: local/UTC "today" only — stops cross-vessel anyLeaveToday gate.
+  const { data: todayLeaveAnyVessel, error: todayAnyErr } = await supabaseAdmin
+    .from('daily_state_logs')
+    .select('id')
+    .eq('user_id', args.crewUserId)
+    .in('date', todayDates)
+    .eq('state', 'on-leave');
+
+  if (todayAnyErr) {
+    console.warn(
+      '[onboard-leave] force clear today-any-vessel leave failed',
+      todayAnyErr.message,
+    );
+  }
+
+  const ids = Array.from(
+    new Set([
+      ...(vesselLeaveLogs ?? []).map((r) => r.id as string),
+      ...(todayLeaveAnyVessel ?? []).map((r) => r.id as string),
+    ]),
+  );
+
+  if (ids.length === 0) {
+    void refreshVesselAisEntitlementSafe(args.vesselId);
+    return { periodsClosed, periodsDeleted, logsCleared: 0, todayDates };
+  }
+
+  const { error: delErr } = await supabaseAdmin
+    .from('daily_state_logs')
+    .delete()
+    .in('id', ids);
+
+  if (delErr) {
+    console.warn('[onboard-leave] force clear leave logs failed', delErr.message);
+    return { periodsClosed, periodsDeleted, logsCleared: 0, todayDates };
+  }
+
+  void refreshVesselAisEntitlementSafe(args.vesselId);
+  return { periodsClosed, periodsDeleted, logsCleared: ids.length, todayDates };
+}
+
+/**
+ * Remove Onboard Tracker leave stamps that are no longer backed by a leave
+ * period or active off-board override (repairs false on-leave from treating
+ * default onboard=false as leave). Does not touch user-set on-leave days.
+ */
+export async function clearSpuriousOnboardToggleLeaveLogs(args: {
+  crewUserId: string;
+  vesselId: string;
+  /** Inclusive start date (defaults to UTC today). */
+  fromIso?: string;
+}): Promise<number> {
+  const fromIso = args.fromIso ?? todayIsoUtc();
+  const { data: rows, error } = await supabaseAdmin
+    .from('daily_state_logs')
+    .select('id, date, state, notes')
+    .eq('user_id', args.crewUserId)
+    .eq('vessel_id', args.vesselId)
+    .gte('date', fromIso)
+    .eq('state', 'on-leave');
+
+  if (error || !rows?.length) {
+    if (error) {
+      console.warn(
+        '[onboard-leave] spurious leave lookup failed',
+        error.message,
+      );
+    }
+    return 0;
+  }
+
+  const ids: string[] = [];
+  for (const row of rows) {
+    if (!looksLikeSystemLeaveStamp(row.notes as string | null)) continue;
+    const spurious = await isSpuriousOnboardToggleLeaveLog({
+      crewUserId: args.crewUserId,
+      vesselId: args.vesselId,
+      dateIso: row.date as string,
+      state: row.state as string,
+      notes: row.notes as string | null,
+    });
+    if (spurious) ids.push(row.id as string);
+  }
+
+  if (ids.length === 0) return 0;
+
+  const { error: delErr } = await supabaseAdmin
+    .from('daily_state_logs')
+    .delete()
+    .in('id', ids);
+
+  if (delErr) {
+    console.warn('[onboard-leave] spurious leave clear failed', delErr.message);
+    return 0;
+  }
+  return ids.length;
 }
 
 /**

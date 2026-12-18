@@ -1,7 +1,7 @@
 
 'use client';
 
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { Suspense, useState, useEffect, useRef, useMemo } from 'react';
 import Header from '@/components/layout/header';
 import Footer from '@/components/layout/footer';
 import { Button } from '@/components/ui/button';
@@ -31,13 +31,14 @@ import Link from 'next/link';
 import { useUser } from '@/supabase';
 import { useDoc } from '@/supabase/database';
 import { hasActiveSubscription } from '@/supabase/database/subscription-helpers';
-import { useRouter, usePathname } from 'next/navigation';
+import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import { useToast } from '@/hooks/use-toast';
 import {
   createCheckoutSession,
   getStripeProducts,
   type StripeProduct,
 } from '@/app/actions';
+import { PromoCodeApply } from '@/components/offers/promo-code-apply';
 import type { UserProfile } from '@/lib/types';
 import { motion } from 'framer-motion';
 import {
@@ -228,7 +229,7 @@ const freeTier = {
 };
 
 
-export default function OffersPage() {
+function OffersPageInner() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [purchasingPlan, setPurchasingPlan] = useState<string | null>(null);
@@ -238,10 +239,16 @@ export default function OffersPage() {
   const { user, isUserLoading } = useUser();
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const codeParam = (searchParams.get('code') || '').trim().toUpperCase();
   const { toast } = useToast();
 
   // Get user profile to check subscription status and role
-  const { data: userProfileRaw, isLoading: isProfileLoading } = useDoc<UserProfile>('users', user?.id);
+  const {
+    data: userProfileRaw,
+    isLoading: isProfileLoading,
+    forceRefetch: refetchProfile,
+  } = useDoc<UserProfile>('users', user?.id);
   
   // Transform user profile to handle both snake_case (from DB) and camelCase (from types)
   const userProfile = useMemo(() => {
@@ -564,7 +571,7 @@ export default function OffersPage() {
             </div>
 
             {/* Plan Type Toggle */}
-            <div className="flex justify-center mb-12">
+            <div className="flex justify-center mb-8">
               <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -592,7 +599,23 @@ export default function OffersPage() {
               </motion.div>
             </div>
 
-            <div className={`mx-auto mt-16 grid max-w-lg grid-cols-1 gap-8 lg:max-w-none ${showVesselPlans ? 'lg:grid-cols-3' : 'lg:grid-cols-2 xl:grid-cols-3'}`}>
+            {user && !hasActiveSub ? (
+              <motion.div
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.4, delay: 0.28 }}
+                className="mb-10"
+              >
+                <PromoCodeApply
+                  initialCode={codeParam}
+                  onApplied={() => {
+                    refetchProfile();
+                  }}
+                />
+              </motion.div>
+            ) : null}
+
+            <div className={`mx-auto grid max-w-lg grid-cols-1 gap-8 lg:max-w-none ${showVesselPlans ? 'lg:grid-cols-3' : 'lg:grid-cols-2 xl:grid-cols-3'}`}>
               {/* Free tier card - only show for crew plans */}
               {!showVesselPlans && (
               <motion.div
@@ -878,5 +901,23 @@ export default function OffersPage() {
       </main>
       <Footer />
     </div>
+  );
+}
+
+export default function OffersPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen flex-col bg-background">
+          <Header />
+          <main className="flex flex-1 items-center justify-center">
+            <Loader2 className="h-12 w-12 animate-spin text-primary" />
+          </main>
+          <Footer />
+        </div>
+      }
+    >
+      <OffersPageInner />
+    </Suspense>
   );
 }

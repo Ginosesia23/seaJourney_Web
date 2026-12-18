@@ -15,6 +15,14 @@
     {
       "path": "/api/cron/monthly-crew-recap",
       "schedule": "0 9 1 * *"
+    },
+    {
+      "path": "/api/cron/admob-sync",
+      "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/cron/ambassador-hold-release",
+      "schedule": "15 6 * * *"
     }
   ]
 }

@@ -15,7 +15,10 @@ export async function GET(req: NextRequest) {
   const params = req.nextUrl.searchParams;
   const rangeParam = params.get('range') ?? '24h';
   if (!isAisMonitorRange(rangeParam)) {
-    return monitorJson({ error: 'range must be 24h, 7d or 30d' }, 400);
+    return monitorJson(
+      { error: 'range must be 24h, 7d or 30d (buckets: 15min / hour / 6hour)' },
+      400,
+    );
   }
   const vesselId = params.get('vesselId');
   if (vesselId && !isUuid(vesselId)) {

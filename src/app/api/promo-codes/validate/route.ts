@@ -1,14 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { lookupActivePartnerCode, normalizePartnerCode } from '@/lib/partner-promo';
+
+import { lookupActiveAmbassadorCode, normalizeAmbassadorCode } from '@/lib/ambassador/redeem';
+import { lookupActivePartnerCode } from '@/lib/partner-promo';
 
 /**
  * GET /api/promo-codes/validate?code=
- * Public: used on the signup form to preview a company code.
+ * Public: preview a signup code. Tries ambassador codes first, then school partner codes.
  */
 export async function GET(req: NextRequest) {
-  const code = normalizePartnerCode(req.nextUrl.searchParams.get('code'));
+  const code = normalizeAmbassadorCode(req.nextUrl.searchParams.get('code'));
   if (!code) {
     return NextResponse.json({ valid: false, error: 'Enter a code' }, { status: 400 });
+  }
+
+  const ambassador = await lookupActiveAmbassadorCode(code);
+  if (ambassador) {
+    return NextResponse.json({
+      valid: true,
+      type: 'ambassador',
+      companyName: ambassador.ambassadorName,
+      ambassadorName: ambassador.ambassadorName,
+      rewardTier: ambassador.rewardTier,
+      rewardDays: ambassador.rewardDays,
+    });
   }
 
   const found = await lookupActivePartnerCode(code);
@@ -24,6 +38,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     valid: true,
+    type: 'partner',
     companyName: found.companyName,
     rewardTier: found.rewardTier,
     rewardDays: found.rewardDays,

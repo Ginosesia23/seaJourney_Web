@@ -66,6 +66,8 @@ export function emptyRequestStats(): AisMonitorRequestStats {
     distinctVessels: 0,
     lastRequestAt: null,
     lastSuccessAt: null,
+    creditsTotal: 0,
+    creditsKnown: 0,
   };
 }
 
@@ -268,23 +270,39 @@ export function isAisMonitorLogFilter(value: unknown): value is AisMonitorLogFil
 export function rangeWindow(
   range: AisMonitorRange,
   nowMs: number = Date.now(),
-): { from: string; to: string; bucket: 'hour' | 'day'; days: number } {
+): {
+  from: string;
+  to: string;
+  bucket: '15min' | 'hour' | '6hour' | 'day';
+  days: number;
+} {
   const to = new Date(nowMs);
   if (range === '24h') {
     return {
       from: new Date(nowMs - 24 * 3_600_000).toISOString(),
       to: to.toISOString(),
-      bucket: 'hour',
+      // 96 fifteen-minute buckets — shows gaps and bursts clearly.
+      bucket: '15min',
       days: 1,
     };
   }
-  const days = range === '7d' ? 7 : 30;
+  if (range === '7d') {
+    const startOfToday = Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate());
+    return {
+      from: new Date(startOfToday - 6 * 86_400_000).toISOString(),
+      to: to.toISOString(),
+      // Hourly (~168 points) instead of daily.
+      bucket: 'hour',
+      days: 7,
+    };
+  }
   const startOfToday = Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate());
   return {
-    from: new Date(startOfToday - (days - 1) * 86_400_000).toISOString(),
+    from: new Date(startOfToday - 29 * 86_400_000).toISOString(),
     to: to.toISOString(),
-    bucket: 'day',
-    days,
+    // Six-hour buckets (~120 points) instead of one bar per day.
+    bucket: '6hour',
+    days: 30,
   };
 }
 

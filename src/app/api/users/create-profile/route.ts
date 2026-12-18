@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
-import { redeemPartnerPromoCode } from '@/lib/partner-promo';
+import { redeemSignupCode } from '@/lib/ambassador/redeem';
+import { linkAmbassadorAccountByEmail } from '@/lib/ambassador/link-account';
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -91,10 +92,10 @@ export async function POST(req: NextRequest) {
     let promo: Record<string, unknown> | null = null;
     const code = typeof promoCode === 'string' ? promoCode.trim() : '';
     if (code && (role ?? 'crew') !== 'vessel') {
-      let lastResult = await redeemPartnerPromoCode(userId, code);
+      let lastResult = await redeemSignupCode(userId, code);
       for (let attempt = 0; attempt < 3 && lastResult.error === 'User not found'; attempt++) {
         await sleep(250 * (attempt + 1));
-        lastResult = await redeemPartnerPromoCode(userId, code);
+        lastResult = await redeemSignupCode(userId, code);
       }
       if (lastResult.ok) {
         promo = lastResult as Record<string, unknown>;
@@ -103,11 +104,20 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Manual-email ambassadors: attach SeaJourney account when they sign up with the same email.
+    let ambassadorLink: Record<string, unknown> | null = null;
+    try {
+      ambassadorLink = await linkAmbassadorAccountByEmail({ userId, email });
+    } catch (linkErr) {
+      console.warn('[CREATE PROFILE API] ambassador link skipped', linkErr);
+    }
+
     return NextResponse.json({
       success: true,
       activeVesselId,
       handledByTrigger,
       promo,
+      ambassadorLink,
     });
   } catch (error: any) {
     console.error('[CREATE PROFILE API] Unexpected error:', error);

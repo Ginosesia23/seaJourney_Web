@@ -17,8 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { Vessel, SeaServiceRecord, StateLog, UserProfile, DailyStatus, Testimonial, VisaTracker, VisaEntry, VesselAssignment } from '@/lib/types';
 import { calculateStandbyDays } from '@/lib/standby-calculation';
-import { getVesselCalculationCategory, isAllDaysExceptLeaveCountAsSea, VESSEL_CALCULATION_CATEGORY_LABELS } from '@/lib/vessel-calculation-categories';
-import { isOfficerPosition, maritimePositionsByRank } from '@/lib/maritime-positions';
+import { getVesselCalculationCategory, isAllDaysExceptLeaveCountAsSea } from '@/lib/vessel-calculation-categories';
 import { vesselTypes } from '@/lib/vessel-types';
 import { findMissingDays } from '@/lib/fill-missing-days';
 import { calculateVisaCompliance, detectVisaRules } from '@/lib/visa-compliance';
@@ -36,8 +35,9 @@ import {
   DashboardStatRow,
   StateBreakdownBars,
 } from '@/components/dashboard/dashboard-home-ui';
-
-const CALCULATOR_POSITIONS = maritimePositionsByRank();
+import { VesselHomeDashboard } from '@/components/dashboard/vessel-home-dashboard';
+import { useAdminMonitorQuery } from '@/components/admin/ais-monitor/hooks';
+import type { AdMobSummary } from '@/lib/admob/types';
 
 const vesselStateDefs: { value: DailyStatus; label: string; icon: LucideIcon }[] = [
   { value: 'underway', label: 'Underway', icon: Waves },
@@ -67,7 +67,7 @@ function isStateLogWithinVesselAssignments(
 
 export default function DashboardPage() {
   const { user } = useUser();
-  const { supabase } = useSupabase();
+  const { supabase, session } = useSupabase();
   const { toast } = useToast();
   const { style: calendarColorStyle, appearance: calendarAppearance, colorRevision } =
     useCalendarColorStyle();
@@ -103,30 +103,6 @@ export default function DashboardPage() {
     recentVesselSignups: Array<{ id: string; email: string; firstName: string | null; lastName: string | null; createdAt: string; vesselName: string | null; todayState: string | null; todayStateKey: string | null; todayStateLastChanged: string | null }>;
   } | null>(null);
   const [isLoadingAdminStats, setIsLoadingAdminStats] = useState(false);
-  const [vesselStats, setVesselStats] = useState<{
-    crewCount: number;
-    totalSeaDays: number;
-    totalStandbyDays: number;
-    totalDays: number;
-    currentMonthDays: number;
-    currentMonthSeaDays: number;
-    pendingTestimonials: number;
-    recentActivity: number;
-    stateBreakdown: Record<string, number>;
-    todayStatus: string | null;
-    recentCrewActivity: Array<{
-      userId: string;
-      userName: string;
-      lastActivity: string | null;
-      daysLogged: number;
-    }>;
-  } | null>(null);
-  const [isLoadingVesselStats, setIsLoadingVesselStats] = useState(false);
-  const [vesselStateLogs, setVesselStateLogs] = useState<StateLog[] | null>(null);
-  const [seaTimeRangeStart, setSeaTimeRangeStart] = useState<string>(() => format(startOfMonth(new Date()), 'yyyy-MM-dd'));
-  const [seaTimeRangeEnd, setSeaTimeRangeEnd] = useState<string>(() => format(new Date(), 'yyyy-MM-dd'));
-  const [seaTimePosition, setSeaTimePosition] = useState<string>('Deckhand');
-
   // Fetch user profile to get active vessel
   const { data: userProfileRaw, isLoading: isLoadingProfile } = useDoc<UserProfile>('users', user?.id);
   
@@ -144,6 +120,10 @@ export default function DashboardPage() {
 
   const isAdmin = userProfile?.role === 'admin';
   const isVesselManager = userProfile?.role === 'vessel';
+  const admobMonth = useAdminMonitorQuery<AdMobSummary>('/api/admin/admob/summary?range=mtd', {
+    enabled: !!isAdmin,
+    pollMs: null,
+  });
 
   // Check if user is an officer (rank or higher)
   const isOfficer = useMemo(() => {
@@ -434,222 +414,6 @@ export default function DashboardPage() {
     fetchAdminStats();
   }, [isAdmin, user?.id, supabase]);
 
-  // Fetch vessel statistics for vessel managers
-  useEffect(() => {
-    if (!isVesselManager || !user?.id || !userProfile?.activeVesselId) {
-      setVesselStats(null);
-      setVesselStateLogs(null);
-      return;
-    }
-
-    const fetchVesselStats = async () => {
-      setIsLoadingVesselStats(true);
-      try {
-        const vesselId = userProfile.activeVesselId;
-
-        // Fetch crew count (active assignments)
-        // First, get the vessel to find the vessel manager ID
-        const { data: vesselData } = await supabase
-          .from('vessels')
-          .select('vessel_manager_id')
-          .eq('id', vesselId)
-          .single();
-
-        const vesselManagerId = vesselData?.vessel_manager_id;
-
-        // Fetch active assignments, excluding the vessel account (vessel manager)
-        const { data: assignments, error: assignmentsError } = await supabase
-          .from('vessel_assignments')
-          .select('id, user_id')
-          .eq('vessel_id', vesselId)
-          .is('end_date', null);
-
-        if (assignmentsError) {
-          console.error('[VESSEL DASHBOARD] Error fetching crew:', assignmentsError);
-        }
-
-        // Filter out the vessel account from crew count
-        // Exclude users who are the vessel manager or have role 'vessel'
-        let crewAssignments = assignments || [];
-        if (vesselManagerId || crewAssignments.length > 0) {
-          // Get user roles for all assignment users to filter out vessel accounts
-          const assignmentUserIds = crewAssignments.map(a => a.user_id);
-          const { data: userRoles } = await supabase
-            .from('users')
-            .select('id, role')
-            .in('id', assignmentUserIds);
-
-          // Create a set of vessel account user IDs (vessel manager + users with role 'vessel')
-          const vesselAccountIds = new Set<string>();
-          if (vesselManagerId) {
-            vesselAccountIds.add(vesselManagerId);
-          }
-          (userRoles || []).forEach((user: any) => {
-            if (user.role === 'vessel') {
-              vesselAccountIds.add(user.id);
-            }
-          });
-
-          // Filter out vessel accounts from crew count
-          crewAssignments = crewAssignments.filter(a => !vesselAccountIds.has(a.user_id));
-        }
-
-        // Fetch state logs for this vessel - ONLY the vessel manager's logs
-        // Do not include crew member logs, even if access has been granted
-        // The vessel dashboard should only show the vessel's own operational data
-        const { data: allLogs, error: logsError } = await supabase
-          .from('daily_state_logs')
-          .select('*')
-          .eq('vessel_id', vesselId)
-          .eq('user_id', vesselManagerId || user.id); // Only vessel manager's logs
-
-        if (logsError) {
-          console.error('[VESSEL DASHBOARD] Error fetching logs:', logsError);
-        }
-
-        // Transform logs (include isPartOfActivePassage for standby calculation)
-        const stateLogs: StateLog[] = (allLogs || []).map((log: any) => ({
-          id: log.id,
-          userId: log.user_id,
-          vesselId: log.vessel_id,
-          date: log.date,
-          state: log.state,
-          isPartOfActivePassage: log.is_part_of_active_passage ?? false,
-        }));
-
-        setVesselStateLogs(stateLogs);
-
-        // Extract part of active passage dates from logs
-        const partOfActivePassageDates = new Set<string>();
-        stateLogs.forEach(log => {
-          if (log.isPartOfActivePassage) {
-            partOfActivePassageDates.add(log.date);
-          }
-        });
-        
-        // Calculate sea time (vessel stats use all vessel logs, not user-specific, so no watch dates)
-        const { totalSeaDays, totalStandbyDays } = calculateStandbyDays(stateLogs, undefined, partOfActivePassageDates, {
-          atAnchorAsSeaService: true,
-        });
-
-        // State breakdown
-        const stateBreakdown: Record<string, number> = {};
-        stateLogs.forEach(log => {
-          stateBreakdown[log.state] = (stateBreakdown[log.state] || 0) + 1;
-        });
-
-        // Today's status
-        const today = format(new Date(), 'yyyy-MM-dd');
-        const todayLog = stateLogs.find(log => log.date === today);
-        const todayStatus = todayLog ? todayLog.state : null;
-
-        // Current month stats
-        const now = new Date();
-        const monthStart = startOfMonth(now);
-        const monthEnd = endOfMonth(now);
-        const currentMonthLogs = stateLogs.filter(log => {
-          const logDate = parse(log.date, 'yyyy-MM-dd', new Date());
-          return isWithinInterval(logDate, { start: monthStart, end: monthEnd });
-        });
-        const { totalSeaDays: monthSeaDays } = calculateStandbyDays(currentMonthLogs, undefined, undefined, {
-          atAnchorAsSeaService: true,
-        });
-
-        // Fetch pending testimonials for this vessel
-        // Use the same approach as inbox page - filter by vessel_id and status
-        let pendingTestimonialsCount = 0;
-        try {
-          const { data: pendingTestimonials, error: testimonialsError } = await supabase
-            .from('testimonials')
-            .select('id')
-            .eq('vessel_id', vesselId)
-            .eq('status', 'pending_captain');
-
-          if (testimonialsError) {
-            console.error('[VESSEL DASHBOARD] Error fetching testimonials:', {
-              error: testimonialsError,
-              message: testimonialsError.message,
-              code: testimonialsError.code,
-              details: testimonialsError.details,
-              hint: testimonialsError.hint,
-              vesselId,
-            });
-            // Default to 0 on error
-            pendingTestimonialsCount = 0;
-          } else {
-            pendingTestimonialsCount = pendingTestimonials?.length || 0;
-          }
-        } catch (err) {
-          console.error('[VESSEL DASHBOARD] Exception fetching testimonials:', err);
-          pendingTestimonialsCount = 0;
-        }
-
-        // Recent activity (last 7 days)
-        const sevenDaysAgo = subDays(now, 7);
-        const recentLogs = stateLogs.filter(log => {
-          const logDate = parse(log.date, 'yyyy-MM-dd', new Date());
-          return !isBefore(logDate, sevenDaysAgo);
-        });
-
-        // Fetch crew member info for recent activity
-        const crewUserIds = [...new Set(stateLogs.map(log => log.userId))];
-        const { data: crewProfiles } = await supabase
-          .from('users')
-          .select('id, first_name, last_name, username')
-          .in('id', crewUserIds);
-
-        const profileMap = new Map((crewProfiles || []).map((p: any) => [
-          p.id,
-          {
-            name: `${p.first_name || ''} ${p.last_name || ''}`.trim() || p.username,
-            username: p.username,
-          }
-        ]));
-
-        // Calculate recent crew activity (last 30 days per crew member)
-        const thirtyDaysAgo = subDays(now, 30);
-        const recentCrewActivity = crewUserIds.map(userId => {
-          const userLogs = stateLogs.filter(log => {
-            const logDate = parse(log.date, 'yyyy-MM-dd', new Date());
-            return log.userId === userId && !isBefore(logDate, thirtyDaysAgo);
-          });
-          const lastLog = userLogs.sort((a, b) => b.date.localeCompare(a.date))[0];
-          const profile = profileMap.get(userId);
-          return {
-            userId,
-            userName: profile?.name || 'Unknown',
-            lastActivity: lastLog?.date || null,
-            daysLogged: userLogs.length,
-          };
-        }).filter(activity => activity.daysLogged > 0)
-          .sort((a, b) => (b.lastActivity || '').localeCompare(a.lastActivity || ''))
-          .slice(0, 5); // Top 5 most active
-
-        setVesselStats({
-          crewCount: crewAssignments.length,
-          totalSeaDays,
-          totalStandbyDays,
-          totalDays: stateLogs.length,
-          currentMonthDays: currentMonthLogs.length,
-          currentMonthSeaDays: monthSeaDays,
-          pendingTestimonials: pendingTestimonialsCount,
-          recentActivity: recentLogs.length,
-          stateBreakdown,
-          todayStatus,
-          recentCrewActivity,
-        });
-      } catch (error) {
-        console.error('[VESSEL DASHBOARD] Exception fetching stats:', error);
-        setVesselStats(null);
-        setVesselStateLogs(null);
-      } finally {
-        setIsLoadingVesselStats(false);
-      }
-    };
-
-    fetchVesselStats();
-  }, [isVesselManager, user?.id, userProfile?.activeVesselId, supabase]);
-
   // Public identity catalog — crew must not SELECT full vessels rows
   const { data: vessels, isLoading: isLoadingVessels } = useCollection<Vessel>(
     user?.id ? 'vessels_public_identity' : null,
@@ -662,74 +426,6 @@ export default function DashboardPage() {
     const activeVesselId = userProfile.activeVesselId;
     return vessels.find(v => v.id === activeVesselId);
   }, [vessels, userProfile]);
-
-  // Sea time for vessel dashboard date range (quick calculator)
-  const vesselSeaTimeInRange = useMemo(() => {
-    const category = getVesselCalculationCategory(currentVessel?.type ?? null);
-    const empty = {
-      totalDays: 0,
-      atSeaDays: 0,
-      standbyDays: 0,
-      seaServiceDays: 0,
-      underwayDays: 0,
-      atAnchorDays: 0,
-      inPortDays: 0,
-      inYardDays: 0,
-      onLeaveDays: 0,
-      commercialRules: isAllDaysExceptLeaveCountAsSea(category),
-      officerPosition: isOfficerPosition(seaTimePosition),
-      vesselCategory: category,
-    };
-    if (!vesselStateLogs || vesselStateLogs.length === 0) return null;
-    const start = seaTimeRangeStart;
-    const end = seaTimeRangeEnd;
-    if (!start || !end || end < start) return null;
-    const filtered = vesselStateLogs.filter(log => log.date >= start && log.date <= end);
-    if (filtered.length === 0) return empty;
-    const partOfActivePassageDates = new Set<string>();
-    let underwayDays = 0;
-    let atAnchorDays = 0;
-    let inPortDays = 0;
-    let inYardDays = 0;
-    let onLeaveDays = 0;
-    filtered.forEach(log => {
-      if (log.isPartOfActivePassage) partOfActivePassageDates.add(log.date);
-      if (log.state === 'underway') underwayDays += 1;
-      else if (log.state === 'at-anchor') atAnchorDays += 1;
-      else if (log.state === 'in-port') inPortDays += 1;
-      else if (log.state === 'in-yard') inYardDays += 1;
-      else if (log.state === 'on-leave') onLeaveDays += 1;
-    });
-    const commercialRules = isAllDaysExceptLeaveCountAsSea(category);
-    const officerPosition = isOfficerPosition(seaTimePosition);
-
-    let totalSeaDays: number;
-    let totalStandbyDays: number;
-    if (commercialRules) {
-      totalSeaDays = filtered.length - onLeaveDays;
-      totalStandbyDays = 0;
-    } else {
-      const result = calculateStandbyDays(filtered, undefined, partOfActivePassageDates, {
-        atAnchorAsSeaService: officerPosition,
-      });
-      totalSeaDays = result.totalSeaDays;
-      totalStandbyDays = result.totalStandbyDays;
-    }
-    return {
-      totalDays: filtered.length,
-      atSeaDays: totalSeaDays,
-      standbyDays: totalStandbyDays,
-      seaServiceDays: totalSeaDays + totalStandbyDays,
-      underwayDays,
-      atAnchorDays,
-      inPortDays,
-      inYardDays,
-      onLeaveDays,
-      commercialRules,
-      officerPosition,
-      vesselCategory: category,
-    };
-  }, [vesselStateLogs, seaTimeRangeStart, seaTimeRangeEnd, seaTimePosition, currentVessel?.type]);
 
   useEffect(() => {
     if (vessels && user?.id) {
@@ -1722,7 +1418,7 @@ export default function DashboardPage() {
   
   // Render vessel manager dashboard
   if (isVesselManager) {
-    if (isLoadingVesselStats || !vesselStats) {
+    if (!user?.id) {
       return (
         <div className="flex flex-col gap-6">
           <div className="space-y-2 border-b border-border pb-5">
@@ -1730,360 +1426,43 @@ export default function DashboardPage() {
             <Skeleton className="h-6 w-48" />
             <Skeleton className="h-4 w-64" />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {[...Array(4)].map((_, i) => (
-              <div
-                key={i}
-                className="overflow-hidden rounded-md border border-border bg-background"
-              >
-                <div className="border-b border-border bg-muted/40 px-3 py-2">
-                  <Skeleton className="h-3 w-20" />
-                </div>
-                <div className="px-3 py-3">
-                  <Skeleton className="h-7 w-16" />
-                </div>
-              </div>
-            ))}
-          </div>
         </div>
       );
     }
 
-    const todayStateInfo = vesselStats.todayStatus 
-      ? vesselStates.find(s => s.value === vesselStats.todayStatus)
-      : null;
-    const TodayStateIcon = todayStateInfo?.icon || Ship;
-
-    const atSeaDays =
-      (vesselStats.stateBreakdown['underway'] || 0) +
-      (vesselStats.stateBreakdown['at-anchor'] || 0);
-
-    const vesselTypeLabel =
-      vesselTypes.find((t) => t.value === currentVessel?.type)?.label ||
-      currentVessel?.type ||
-      'Vessel';
-
-    const loggedStateRows = vesselStates
-      .filter((state) => state.value !== 'on-leave')
-      .map((state) => ({
-        ...state,
-        count: vesselSeaTimeInRange
-          ? state.value === 'underway'
-            ? vesselSeaTimeInRange.underwayDays
-            : state.value === 'at-anchor'
-              ? vesselSeaTimeInRange.atAnchorDays
-              : state.value === 'in-port'
-                ? vesselSeaTimeInRange.inPortDays
-                : vesselSeaTimeInRange.inYardDays
-          : 0,
-      }));
-
-    return (
-      <div className="flex flex-col gap-6">
-        <DashboardHeader
-          title={currentVessel?.name || 'Vessel Dashboard'}
-          breadcrumb="Overview"
-          icon={Ship}
-          description="Vessel activity, crew, and sea-time overview"
-          actions={
-            <>
-              {vesselStats.todayStatus && todayStateInfo ? (
-                <div className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-                  <TodayStateIcon
-                    className="h-3.5 w-3.5"
-                    style={{ color: todayStateInfo.color }}
-                  />
-                  <span>Today</span>
-                  <span className="font-mono tabular-nums text-foreground">
-                    {todayStateInfo.label}
-                  </span>
-                </div>
-              ) : null}
-              {currentVessel ? (
-                <div className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-                  <Ship className="h-3.5 w-3.5" />
-                  <span className="text-foreground">
-                    {currentVessel.type || 'Vessel'}
-                  </span>
-                </div>
-              ) : null}
-            </>
-          }
-        />
-
-        <DashboardStatRow
-          items={[
-            { label: 'Crew', value: vesselStats.crewCount, hint: 'Active members' },
-            { label: 'Sea days', value: atSeaDays, hint: 'Underway + anchor' },
-            {
-              label: 'This month',
-              value: vesselStats.currentMonthSeaDays,
-              hint: `${vesselStats.currentMonthDays} days logged`,
-            },
-            {
-              label: 'Pending testimonials',
-              value: vesselStats.pendingTestimonials,
-              hint: 'Awaiting approval',
-            },
-          ]}
-        />
-
-        <div className="grid gap-4 md:grid-cols-2">
-          <DashboardPanel title="Days by state" description="Logged vessel days">
-            <StateBreakdownBars
-              rows={vesselStates
-                .filter((state) => state.value !== 'on-leave')
-                .map((state) => ({
-                  key: state.value,
-                  label: state.label,
-                  count: vesselStats.stateBreakdown[state.value] || 0,
-                  color: state.color,
-                  icon: state.icon,
-                }))}
-            />
-            <div className="mt-4 grid grid-cols-3 gap-3 border-t border-border pt-4">
-              <div>
-                <p className="text-[11px] text-muted-foreground">At sea</p>
-                <p className="font-mono text-sm font-medium tabular-nums">{atSeaDays}</p>
-              </div>
-              <div>
-                <p className="text-[11px] text-muted-foreground">Standby</p>
-                <p className="font-mono text-sm font-medium tabular-nums text-[#7629BB]">
-                  {vesselStats.totalStandbyDays}
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] text-muted-foreground">Total</p>
-                <p className="font-mono text-sm font-medium tabular-nums">
-                  {vesselStats.totalDays}
-                </p>
-              </div>
-            </div>
-          </DashboardPanel>
-
-          <DashboardPanel
-            title="Recent crew activity"
-            description="Last 30 days"
-            action={
-              <Button asChild variant="ghost" size="sm" className="h-7">
-                <Link href="/dashboard/crew">View all</Link>
+    if (!userProfile?.activeVesselId) {
+      return (
+        <div className="flex flex-col gap-6">
+          <DashboardHeader
+            title="Vessel home"
+            breadcrumb="Home"
+            icon={Ship}
+            description="Link or select an active vessel to see onboard status, attention items, and what’s coming up."
+          />
+          <DashboardPanel title="No active vessel" description="Choose a vessel to continue">
+            <p className="text-sm text-muted-foreground">
+              Set an active vessel in your profile or vessels list to open the vessel home.
+            </p>
+            <div className="mt-4">
+              <Button asChild variant="outline" size="sm" className="h-8 text-xs">
+                <Link href="/dashboard/vessels">Manage vessels</Link>
               </Button>
-            }
-          >
-            {vesselStats.recentCrewActivity.length > 0 ? (
-              <div className="divide-y divide-border">
-                {vesselStats.recentCrewActivity.map((activity) => (
-                  <div
-                    key={activity.userId}
-                    className="flex items-center justify-between gap-4 py-2.5 first:pt-0 last:pb-0"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">{activity.userName}</p>
-                      <p className="text-[11px] text-muted-foreground">
-                        {activity.daysLogged} days logged
-                      </p>
-                    </div>
-                    {activity.lastActivity ? (
-                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-                        {format(parse(activity.lastActivity, 'yyyy-MM-dd', new Date()), 'MMM d')}
-                      </span>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="py-6 text-center text-xs text-muted-foreground">
-                No recent activity
-              </p>
-            )}
+            </div>
           </DashboardPanel>
         </div>
+      );
+    }
 
-        <DashboardQuickLinks
-          links={[
-            { href: '/dashboard/crew', label: 'Crew', icon: Users },
-            { href: '/dashboard/inbox', label: 'Inbox / Testimonials', icon: FileText },
-            { href: '/dashboard/calendar', label: 'Calendar', icon: Calendar },
-            { href: '/dashboard/current', label: 'Current', icon: Activity },
-          ]}
-        />
-
-        <DashboardPanel
-          title="Sea-time calculator"
-          description="Sea time for a selected date range, using this vessel’s type and the position you select"
-          action={
-            <Button asChild variant="ghost" size="sm" className="h-7">
-              <Link href="/dashboard/calendar">
-                <History className="mr-1.5 h-3.5 w-3.5" />
-                Calendar
-              </Link>
-            </Button>
-          }
-        >
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="sea-time-from" className="text-[11px] text-muted-foreground">
-                  From
-                </Label>
-                <Input
-                  id="sea-time-from"
-                  type="date"
-                  value={seaTimeRangeStart}
-                  onChange={(e) => setSeaTimeRangeStart(e.target.value)}
-                  className="h-9 w-[10.75rem] rounded-md"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="sea-time-to" className="text-[11px] text-muted-foreground">
-                  To
-                </Label>
-                <Input
-                  id="sea-time-to"
-                  type="date"
-                  value={seaTimeRangeEnd}
-                  onChange={(e) => setSeaTimeRangeEnd(e.target.value)}
-                  className="h-9 w-[10.75rem] rounded-md"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="sea-time-position" className="text-[11px] text-muted-foreground">
-                  Position
-                </Label>
-                <Select value={seaTimePosition} onValueChange={setSeaTimePosition}>
-                  <SelectTrigger
-                    id="sea-time-position"
-                    className="h-9 w-[16.5rem] rounded-md"
-                  >
-                    <SelectValue placeholder="Select position" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectLabel>Officers</SelectLabel>
-                      {CALCULATOR_POSITIONS.officers.map((option) => (
-                        <SelectItem key={option} value={option}>
-                          {option}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                    <SelectGroup>
-                      <SelectLabel>Deckhand / ratings</SelectLabel>
-                      {CALCULATOR_POSITIONS.ratings.map((option) => (
-                        <SelectItem key={option} value={option}>
-                          {option}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            {vesselSeaTimeInRange ? (
-              <p className="text-[11px] text-muted-foreground">
-                {`${vesselTypeLabel} · ${VESSEL_CALCULATION_CATEGORY_LABELS[vesselSeaTimeInRange.vesselCategory].label}`}
-                {vesselSeaTimeInRange.commercialRules
-                  ? ' — commercial rules: all days onboard except leave count as sea time. Position does not change the total.'
-                  : vesselSeaTimeInRange.officerPosition
-                    ? ' — officer: at-anchor days count as sea service. In-port after a voyage can still be standby.'
-                    : ' — deckhand / rating: at-anchor days count as standby when they follow a voyage (MCA cap).'}
-              </p>
-            ) : null}
-
-            {vesselSeaTimeInRange ? (
-              <>
-                <div className="flex flex-col gap-4 border-t border-border pt-4 sm:flex-row sm:items-end sm:justify-between">
-                  <div>
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                      Sea service
-                    </p>
-                    <p className="mt-1 font-mono text-3xl font-medium tabular-nums tracking-tight">
-                      {vesselSeaTimeInRange.seaServiceDays}
-                      <span className="ml-1.5 text-sm font-sans font-normal text-muted-foreground">
-                        days
-                      </span>
-                    </p>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      {vesselSeaTimeInRange.commercialRules
-                        ? 'All days onboard except leave'
-                        : vesselSeaTimeInRange.officerPosition
-                          ? 'Underway + at-anchor sea service'
-                          : 'Underway + qualifying standby'}
-                    </p>
-                  </div>
-                  <dl className="grid grid-cols-3 gap-x-6 gap-y-1">
-                    {[
-                      { label: 'Days logged', value: vesselSeaTimeInRange.totalDays },
-                      { label: 'At sea', value: vesselSeaTimeInRange.atSeaDays },
-                      {
-                        label: 'Standby',
-                        value: vesselSeaTimeInRange.standbyDays,
-                        className: 'text-[#7629BB]',
-                      },
-                    ].map((row) => (
-                      <div key={row.label} className="min-w-[4.5rem]">
-                        <dt className="text-[11px] text-muted-foreground">{row.label}</dt>
-                        <dd
-                          className={cn(
-                            'mt-0.5 font-mono text-lg font-medium tabular-nums tracking-tight',
-                            row.className,
-                          )}
-                        >
-                          {row.value}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                </div>
-
-                <div className="space-y-3 border-t border-border pt-4">
-                  <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                    Logged states in range
-                  </p>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4 sm:gap-x-5">
-                    {loggedStateRows.map((row) => {
-                      const Icon = row.icon;
-                      return (
-                        <div key={row.value} className="min-w-0 space-y-2">
-                          <div
-                            className="h-1 rounded-full"
-                            style={{
-                              backgroundColor: row.color,
-                              opacity: row.count > 0 ? 1 : 0.22,
-                            }}
-                            title={`${row.label}: ${row.count}`}
-                          />
-                          <div className="flex items-center gap-1.5">
-                            <Icon
-                              className="h-3.5 w-3.5 shrink-0"
-                              style={{ color: row.color }}
-                            />
-                            <span className="truncate text-[11px] leading-none text-muted-foreground">
-                              {row.label}
-                            </span>
-                            <span
-                              className="ml-auto font-mono text-sm font-medium leading-none tabular-nums tracking-tight"
-                              style={{ color: row.color }}
-                            >
-                              {row.count}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <p className="border-t border-border pt-4 text-sm text-muted-foreground">
-                Choose a date range to calculate sea time from vessel logs.
-              </p>
-            )}
-          </div>
-        </DashboardPanel>
-      </div>
+    return (
+      <VesselHomeDashboard
+        vesselId={userProfile.activeVesselId}
+        vessel={currentVessel}
+        userId={user.id}
+        accessToken={session?.access_token ?? null}
+      />
     );
   }
-  
+
   // Render admin dashboard if user is admin
   if (isAdmin) {
     if (isLoadingAdminStats || !adminStats) {
@@ -2200,7 +1579,7 @@ export default function DashboardPage() {
 
           <DashboardPanel
             title="Revenue snapshot"
-            description="Monthly subscription revenue"
+            description="Subscription MRR plus AdMob estimated earnings this month"
           >
             <div className="divide-y">
               <div className="flex items-center justify-between gap-4 py-3 first:pt-0">
@@ -2221,8 +1600,36 @@ export default function DashboardPage() {
                   £{adminStats.vesselRevenue.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </p>
               </div>
+              <div className="flex items-center justify-between gap-4 py-3">
+                <div>
+                  <p className="text-sm font-medium">Ads (month to date)</p>
+                  <p className="text-xs text-muted-foreground">
+                    {admobMonth.data?.monthToDate?.label
+                      ? `AdMob · ${admobMonth.data.monthToDate.label}`
+                      : admobMonth.isLoading
+                        ? 'Loading AdMob…'
+                        : admobMonth.error
+                          ? 'AdMob unavailable'
+                          : 'AdMob estimated'}
+                  </p>
+                </div>
+                <p className="font-mono font-medium tabular-nums">
+                  {admobMonth.data
+                    ? new Intl.NumberFormat('en-GB', {
+                        style: 'currency',
+                        currency: admobMonth.data.currencyCode || 'USD',
+                        maximumFractionDigits: 2,
+                      }).format(admobMonth.data.monthToDate?.estimatedEarnings ?? admobMonth.data.estimatedEarnings)
+                    : admobMonth.isLoading
+                      ? '…'
+                      : '—'}
+                </p>
+              </div>
               <div className="flex items-center justify-between gap-4 pt-3">
-                <p className="text-sm font-medium">Total monthly</p>
+                <div>
+                  <p className="text-sm font-medium">Subscriptions total</p>
+                  <p className="text-xs text-muted-foreground">Monthly recurring (excl. ads)</p>
+                </div>
                 <p className="font-mono text-lg font-medium tabular-nums">
                   £{adminStats.monthlyRevenue.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </p>

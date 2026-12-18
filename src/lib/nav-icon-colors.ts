@@ -10,6 +10,7 @@ export const NAV_GROUP_ICON_HEX: Record<string, string> = {
   Crew: '#a78bfa', // violet-400
   Fleet: '#a78bfa',
   Account: '#94a3b8', // slate-400
+  Vessel: '#94a3b8',
   Revenue: '#34d399', // emerald-400
   People: '#fb7185', // rose-400
   Analytics: '#e879f9', // fuchsia-400
@@ -30,18 +31,24 @@ export function navIconPresentation(
     };
   }
 
-  if (!opts?.coloredByGroup) {
+  const hex = NAV_GROUP_ICON_HEX[groupTitle];
+
+  // Soft section tint for everyone; stronger when the row is active.
+  if (!opts?.coloredByGroup || !hex) {
     return {
-      className: '',
-      style: {},
+      className: 'h-4 w-4 shrink-0',
+      style: {
+        color: 'hsl(var(--sidebar-foreground) / 0.72)',
+        opacity: opts?.isActive ? 1 : 0.78,
+      },
     };
   }
 
   return {
     className: 'h-4 w-4 shrink-0',
     style: {
-      color: NAV_GROUP_ICON_HEX[groupTitle] ?? 'hsl(var(--sidebar-foreground) / 0.72)',
-      opacity: opts?.isActive ? 1 : 0.92,
+      color: hex,
+      opacity: opts?.isActive ? 1 : 0.82,
     },
   };
 }

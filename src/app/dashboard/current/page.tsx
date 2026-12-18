@@ -6,7 +6,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { format, differenceInDays, eachDayOfInterval, isSameDay, startOfDay, endOfDay, parse, isWithinInterval, startOfMonth, endOfMonth, getDaysInMonth, getDay, isSameMonth, isToday, isAfter, isBefore, addDays, subMonths, startOfYear, endOfYear } from 'date-fns';
-import { CalendarIcon, MapPin, Briefcase, Info, PlusCircle, Loader2, Ship, Wrench, Clock, Waves, Anchor, Building, CalendarDays, Edit, MousePointer2, BoxSelect, Search, UserPlus, ChevronsUpDown, ChevronDown, Check, XCircle, User, Play, Square, ShieldCheck, Sparkles, ArrowRight } from 'lucide-react';
+import { CalendarIcon, MapPin, Briefcase, Info, PlusCircle, Loader2, Ship, Wrench, Clock, Waves, Anchor, Building, CalendarDays, Edit, MousePointer2, BoxSelect, Search, UserPlus, ChevronsUpDown, ChevronDown, Check, XCircle, User, Play, Square, ShieldCheck, Sparkles, ArrowRight, Radio } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
@@ -78,6 +78,8 @@ import {
   DailyLogSection,
   DailyLogEmptyState,
   DailyLogPanel,
+  DailyLogTodayStrip,
+  DailyLogActionTile,
 } from '@/components/dashboard/daily-log-page-ui';
 
 const startServiceSchema = z.object({
@@ -1266,6 +1268,7 @@ export default function CurrentPage() {
   // Part of active passage logging state - simple daily toggle (all users)
   const [isPartOfActivePassageToday, setIsPartOfActivePassageToday] = useState<boolean>(false);
   const [isTogglingPartOfActivePassage, setIsTogglingPartOfActivePassage] = useState(false);
+  const [isBackingOnboard, setIsBackingOnboard] = useState(false);
   const [partOfActivePassageDates, setPartOfActivePassageDates] = useState<Set<string>>(new Set());
 
   // Calculate standby days (excluding watch dates and part of active passage dates)
@@ -2518,6 +2521,66 @@ export default function CurrentPage() {
     }
   }
 
+  const handleBackOnboard = async () => {
+    if (!currentVessel || !user?.id || isBackingOnboard) return;
+    if (isVesselLinked || (isCaptain && captainViewMode === 'vessel')) {
+      toast({
+        title: 'Cannot Edit',
+        description: 'You can only view the vessel account logs. The vessel manager must update the logs.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    setIsBackingOnboard(true);
+    try {
+      const res = await fetch('/api/crew-rotation/back-onboard', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session?.access_token
+            ? { Authorization: `Bearer ${session.access_token}` }
+            : {}),
+        },
+        body: JSON.stringify({
+          vesselId: currentVessel.id,
+          dateIso: format(new Date(), 'yyyy-MM-dd'),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(body.error || `Could not return onboard (${res.status})`);
+      }
+
+      const stateLabel =
+        vesselStates.find((s) => s.value === body.todayState)?.label ||
+        body.todayState ||
+        'onboard';
+      toast({
+        title: 'Back onboard',
+        description:
+          body.mode === 'ais'
+            ? `AIS tracking resumed · today set to ${stateLabel}.`
+            : `Today set to ${stateLabel}${
+                body.previousStateDate ? ` (from ${body.previousStateDate})` : ''
+              }.`,
+      });
+
+      const updatedLogs = await getVesselStateLogs(supabase, currentVessel.id, user.id);
+      setStateLogs(updatedLogs);
+      setStateLogsRefreshKey((k) => k + 1);
+    } catch (error) {
+      console.error('Error returning onboard:', error);
+      toast({
+        title: 'Could not return onboard',
+        description: error instanceof Error ? error.message : 'Request failed',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsBackingOnboard(false);
+    }
+  };
+
   const handleTodayStateChange = async (state: DailyStatus) => {
     if (!currentVessel || !user?.id) return;
     
@@ -3761,10 +3824,10 @@ export default function CurrentPage() {
           title="Daily log"
           description={
             isDisplayingStatus
-              ? `Tracking active service on ${currentVessel?.name || 'your vessel'}`
+              ? `Today’s sea service on ${currentVessel?.name || 'your vessel'} — set state, mark passages, and keep the calendar current.`
               : userProfile?.activeVesselId
                 ? `Active vessel ID set (${userProfile.activeVesselId}) but vessel not found. Please select a vessel or start a service.`
-                : 'Track and manage your active sea service - Start a service to begin tracking'
+                : 'Start a service to begin tracking today’s vessel state and sea time.'
           }
           actions={
             <>
@@ -3816,466 +3879,389 @@ export default function CurrentPage() {
         />
       {isDisplayingStatus ? (
         <div className="space-y-6">
-            {/* Top Row: Vessel Info (crew/captain only — vessel accounts have a single vessel so no need) and Watch card */}
-            {!isVesselAccount && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {/* Left: Vessel Info */}
-                <DailyLogPanel>
-                    <div className="border-b border-border bg-muted/40 px-4 py-2.5">
-                      <p className="text-xs font-medium text-foreground">Vessel</p>
-                    </div>
-                    <div className="p-4 sm:p-5">
-                        <div className="flex items-start justify-between gap-4">
-                            <div className="flex items-start gap-3 flex-1 relative min-w-0">
-                                <div className="flex flex-col gap-4 flex-shrink-0 items-start">
-                                    <div className="h-10 w-10 rounded-md bg-muted flex items-center justify-center">
-                                        <Ship className="h-5 w-5 text-muted-foreground" />
-                                    </div>
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                    <div className="flex items-center gap-2 mb-1">
-                                        <h2 className="text-sm font-medium">{currentVessel.name}</h2>
-                                    </div>
-                                    <p className="text-xs text-muted-foreground">{currentVessel.type} • Active Service</p>
-                                    {serviceDate && (
-                                        <p className="text-[11px] text-muted-foreground mt-1">Started {format(serviceDate, 'PPP')}</p>
-                                    )}
-                                    
-                                    {/* Captaincy Request Section — not for vessel-linked accounts */}
-                                    {isCaptain && currentVessel && !isVesselLinked && (
-                                        <div className="mt-4 pt-3 border-t border-border/50 relative">
-                                            {/* Captaincy Request Icon - positioned in left column aligned with text */}
-                                            {!isApprovedCaptain && (
-                                                <div className="absolute -left-[52px] h-10 w-10 rounded-md bg-muted flex items-center justify-center">
-                                                    {hasPendingCaptaincyRequest ? (
-                                                        <Clock className="h-5 w-5 text-amber-600 dark:text-amber-400" />
-                                                    ) : (
-                                                        <ShieldCheck className="h-5 w-5 text-muted-foreground" />
-                                                    )}
-                                                </div>
-                                            )}
-                                            {!isApprovedCaptain && !hasPendingCaptaincyRequest ? (
-                                                <div>
-                                                    <h3 className="text-sm font-medium mb-1">Request Captaincy</h3>
-                                                    <p className="text-xs text-muted-foreground mb-3">
-                                                        Request official captaincy status for this vessel to access vessel management features.
-                                                    </p>
-                                                    <Button
-                                                        variant="default"
-                                                        size="sm"
-                                                        onClick={handleOpenCurrentVesselCaptaincyDialog}
-                                                        className="h-8 rounded-md text-xs"
-                                                    >
-                                                        <ShieldCheck className="h-3.5 w-3.5 mr-1.5" />
-                                                        Request Captain
-                                                    </Button>
-                                                </div>
-                                            ) : hasPendingCaptaincyRequest ? (
-                                                <div>
-                                                    <h3 className="text-sm font-medium mb-1">Captaincy Request Pending</h3>
-                                                    <p className="text-xs text-muted-foreground mb-2">
-                                                        Your request is being reviewed by the vessel manager and administrator.
-                                                    </p>
-                                                    <Badge variant="secondary" className="bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20">
-                                                        <Clock className="h-3 w-3 mr-1" />
-                                                        Request Pending
-                                                    </Badge>
-                                                </div>
-                                            ) : null}
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                            {todayStatusValue && (
-                                <div className="text-right flex-shrink-0">
-                                    <p className="text-[11px] text-muted-foreground mb-1">Today&apos;s Status</p>
-                                    <div className="flex items-center gap-2">
-                                        <div 
-                                            className="h-2.5 w-2.5 rounded-full" 
-                                            style={{ backgroundColor: vesselStates.find(s => s.value === todayStatusValue)?.color }}
-                                        />
-                                        <span className="text-sm font-medium">
-                                            {vesselStates.find(s => s.value === todayStatusValue)?.label || 'No status'}
-                                        </span>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </DailyLogPanel>
+            <DailyLogTodayStrip
+              icon={Ship}
+              title={currentVessel.name}
+              subtitle={`${currentVessel.type} · Active service`}
+              meta={serviceDate ? `Started ${format(serviceDate, 'PPP')}` : undefined}
+              stateLabel={
+                todayStatusValue
+                  ? vesselStates.find((s) => s.value === todayStatusValue)?.label
+                  : null
+              }
+              stateColor={
+                todayStatusValue
+                  ? vesselStates.find((s) => s.value === todayStatusValue)?.color
+                  : undefined
+              }
+              stateIcon={
+                todayStatusValue
+                  ? vesselStates.find((s) => s.value === todayStatusValue)?.icon
+                  : undefined
+              }
+            />
 
-                {/* Right: Watch today — same compact layout as Today's vessel state */}
-                {isOfficer && (
-                  <DailyLogPanel>
-                    <div className="border-b border-border bg-muted/40 px-4 py-2.5">
-                      <p className="text-xs font-medium text-foreground">On watch today</p>
+            {/* Captaincy — keep under today strip for captains who still need it */}
+            {!isVesselAccount && isCaptain && currentVessel && !isVesselLinked && !isApprovedCaptain && (
+              <DailyLogPanel>
+                <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted">
+                      {hasPendingCaptaincyRequest ? (
+                        <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                      ) : (
+                        <ShieldCheck className="h-4 w-4 text-muted-foreground" />
+                      )}
                     </div>
-                    <div className="p-4 sm:p-5">
-                      {(() => {
-                        const canEditLogbookExtras = !isVesselLinked && !(isCaptain && captainViewMode === 'vessel');
-                        return (
-                          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
-                            <div className="flex min-w-0 flex-1 gap-3">
-                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted">
-                                <Clock className="h-4 w-4 text-muted-foreground" />
-                              </div>
-                              <div className="min-w-0 flex-1 space-y-1.5">
-                                <div className="flex flex-wrap items-center gap-2 gap-y-1">
-                                  <h3 className="text-sm font-medium tracking-tight">On watch today</h3>
-                                  {!canEditLogbookExtras && (
-                                    <Badge variant="secondary" className="text-[10px] font-medium uppercase">
-                                      View only
-                                    </Badge>
-                                  )}
-                                  {canEditLogbookExtras && !canLogWatch && (
-                                    <Badge
-                                      variant="secondary"
-                                      className="border-orange-500/30 bg-orange-500/10 text-[10px] font-medium uppercase text-orange-800 dark:text-orange-300"
+                    <div className="min-w-0 space-y-1">
+                      <h3 className="text-sm font-medium tracking-tight">
+                        {hasPendingCaptaincyRequest ? 'Captaincy request pending' : 'Request captaincy'}
+                      </h3>
+                      <p className="text-xs text-muted-foreground">
+                        {hasPendingCaptaincyRequest
+                          ? 'Your request is being reviewed by the vessel manager and administrator.'
+                          : 'Request official captaincy status for this vessel to access vessel management features.'}
+                      </p>
+                    </div>
+                  </div>
+                  {hasPendingCaptaincyRequest ? (
+                    <Badge variant="secondary" className="border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-400">
+                      <Clock className="mr-1 h-3 w-3" />
+                      Pending
+                    </Badge>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleOpenCurrentVesselCaptaincyDialog}
+                      className="h-8 rounded-md text-xs"
+                    >
+                      <ShieldCheck className="mr-1.5 h-3.5 w-3.5" />
+                      Request captain
+                    </Button>
+                  )}
+                </div>
+              </DailyLogPanel>
+            )}
+
+            {/* Today controls */}
+            <div
+              className={cn(
+                'grid gap-3',
+                isOfficer && todayStatusValue !== 'on-leave'
+                  ? 'grid-cols-1 lg:grid-cols-3'
+                  : 'grid-cols-1 lg:grid-cols-2',
+              )}
+            >
+              {(() => {
+                const todayStatesForPicker = vesselStates.filter(
+                  (s) => !isVesselAccount || s.value !== 'on-leave',
+                );
+                const cur = todayStatusValue
+                  ? vesselStates.find((s) => s.value === todayStatusValue)
+                  : undefined;
+                const TodayTriggerIcon = cur?.icon;
+                const canEditTodayState =
+                  !isVesselLinked &&
+                  !(isCaptain && captainViewMode === 'vessel') &&
+                  !(isVesselAccount && aisTrackingEnabled);
+                const dateLine = `${format(new Date(), 'EEEE')} · ${format(new Date(), 'MMMM d, yyyy')}`;
+
+                return (
+                  <DailyLogActionTile
+                    title="Vessel state"
+                    description={dateLine}
+                    icon={CalendarDays}
+                    badge={
+                      !canEditTodayState && isVesselAccount && aisTrackingEnabled ? (
+                        <Badge
+                          variant="secondary"
+                          className="border-sky-500/25 bg-sky-500/10 text-[10px] font-medium uppercase text-sky-800 dark:text-sky-300"
+                        >
+                          AIS auto
+                        </Badge>
+                      ) : !canEditTodayState ? (
+                        <Badge variant="secondary" className="text-[10px] font-medium uppercase">
+                          View only
+                        </Badge>
+                      ) : null
+                    }
+                  >
+                    {isLoadingLogs ? (
+                      <div className="flex h-8 items-center">
+                        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild disabled={!canEditTodayState}>
+                            <Button
+                              variant="outline"
+                              className={cn(
+                                'h-8 w-full justify-between gap-2 rounded-md border px-3 text-xs font-medium shadow-none',
+                                !canEditTodayState && 'cursor-not-allowed opacity-60',
+                              )}
+                              style={
+                                cur
+                                  ? {
+                                      borderColor: cur.color,
+                                      backgroundColor: calendarStateWash(cur.value, 14),
+                                    }
+                                  : undefined
+                              }
+                              title={
+                                !canEditTodayState
+                                  ? isVesselAccount && aisTrackingEnabled
+                                    ? 'Turn off AIS tracking to log state manually.'
+                                    : 'You can only view vessel logs in this mode.'
+                                  : undefined
+                              }
+                            >
+                              <span className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                                {cur && TodayTriggerIcon ? (
+                                  <>
+                                    <span
+                                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+                                      style={calendarStateIconTileStyle(cur.value)}
                                     >
-                                      At anchor required
-                                    </Badge>
-                                  )}
-                                  {canEditLogbookExtras && canLogWatch && isOnWatchToday && (
-                                    <Badge
-                                      variant="secondary"
-                                      className="border-emerald-500/25 bg-emerald-500/10 text-[10px] font-medium uppercase text-emerald-800 dark:text-emerald-300"
-                                    >
-                                      On watch
-                                    </Badge>
-                                  )}
-                                </div>
-                                <p className="text-xs text-muted-foreground">
-                                  <span className="font-medium text-foreground/80">
-                                    {format(new Date(), 'EEEE')}
-                                  </span>
-                                  {' · '}
-                                  {format(new Date(), 'MMMM d, yyyy')}
-                                  <span className="text-muted-foreground/80"> · </span>
-                                  {currentVessel.name}
-                                </p>
-                              </div>
-                            </div>
-                            <div className="w-full shrink-0 sm:w-auto sm:pt-0.5">
-                              <Button
-                                onClick={handleToggleWatch}
-                                disabled={isTogglingWatch || !canLogWatch || !canEditLogbookExtras}
-                                title={
-                                  !canEditLogbookExtras
-                                    ? 'You can only view vessel logs in this mode.'
-                                    : !canLogWatch
-                                      ? 'Set today’s vessel state to At Anchor to log watch.'
-                                      : undefined
-                                }
-                                className={cn(
-                                  'h-8 w-full justify-center gap-2 rounded-md px-3 text-xs font-medium sm:min-w-[200px]',
-                                  !canLogWatch || !canEditLogbookExtras
-                                    ? 'cursor-not-allowed opacity-60'
-                                    : isOnWatchToday
-                                      ? 'bg-red-600 text-white hover:bg-red-700'
-                                      : 'bg-sky-600 text-white hover:bg-sky-700'
-                                )}
-                              >
-                                {isTogglingWatch ? (
-                                  <>
-                                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                                    {isOnWatchToday ? 'Removing…' : 'Recording…'}
-                                  </>
-                                ) : !canLogWatch ? (
-                                  <>
-                                    <Anchor className="h-3.5 w-3.5 shrink-0" />
-                                    Needs at anchor
-                                  </>
-                                ) : isOnWatchToday ? (
-                                  <>
-                                    <Square className="h-3.5 w-3.5 shrink-0" />
-                                    Remove watch
+                                      <TodayTriggerIcon className="h-3.5 w-3.5" />
+                                    </span>
+                                    <span className="min-w-0 truncate" style={{ color: cur.color }}>
+                                      {cur.label}
+                                    </span>
                                   </>
                                 ) : (
                                   <>
-                                    <Play className="h-3.5 w-3.5 shrink-0" />
-                                    Record watch
+                                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-muted">
+                                      <Ship className="h-3.5 w-3.5 text-muted-foreground" />
+                                    </span>
+                                    <span className="truncate text-muted-foreground">Set state for today</span>
                                   </>
                                 )}
-                              </Button>
-                            </div>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  </DailyLogPanel>
-                )}
-            </div>
-            )}
-
-            {/* Second Row: Update Today's Status (half) and Part of Active Passage (half) */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {/* Left: Today's status — compact row + dropdown */}
-                <DailyLogPanel>
-                  <div className="border-b border-border bg-muted/40 px-4 py-2.5">
-                    <p className="text-xs font-medium text-foreground">Today&apos;s vessel state</p>
-                  </div>
-                  <div className="p-4 sm:p-5">
-                    {(() => {
-                      const todayStatesForPicker = vesselStates.filter(
-                        (s) => !isVesselAccount || s.value !== 'on-leave'
-                      );
-                      const cur = todayStatusValue
-                        ? vesselStates.find((s) => s.value === todayStatusValue)
-                        : undefined;
-                      const TodayTriggerIcon = cur?.icon;
-                      const canEditTodayState =
-                        !isVesselLinked &&
-                        !(isCaptain && captainViewMode === 'vessel') &&
-                        !(isVesselAccount && aisTrackingEnabled);
-
-                      return (
-                        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
-                          <div className="flex min-w-0 flex-1 gap-3">
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted">
-                              <CalendarDays className="h-4 w-4 text-muted-foreground" />
-                            </div>
-                            <div className="min-w-0 flex-1 space-y-1.5">
-                              <div className="flex flex-wrap items-center gap-2 gap-y-1">
-                                <h3 className="text-sm font-medium tracking-tight">
-                                  Today&apos;s vessel state
-                                </h3>
-                                {!canEditTodayState && isVesselAccount && aisTrackingEnabled && (
-                                  <Badge
-                                    variant="secondary"
-                                    className="border-sky-500/25 bg-sky-500/10 text-[10px] font-medium uppercase text-sky-800 dark:text-sky-300"
-                                  >
-                                    AIS auto
-                                  </Badge>
-                                )}
-                                {!canEditTodayState && !(isVesselAccount && aisTrackingEnabled) && (
-                                  <Badge variant="secondary" className="text-[10px] font-medium uppercase">
-                                    View only
-                                  </Badge>
-                                )}
-                              </div>
-                              <p className="text-xs text-muted-foreground">
-                                <span className="font-medium text-foreground/80">
-                                  {format(new Date(), 'EEEE')}
-                                </span>
-                                {' · '}
-                                {format(new Date(), 'MMMM d, yyyy')}
-                                <span className="text-muted-foreground/80"> · </span>
-                                {currentVessel.name}
-                              </p>
-                            </div>
-                          </div>
-                          {isLoadingLogs ? (
-                            <div className="flex h-8 items-center justify-center sm:justify-end sm:min-w-[200px] sm:pt-0.5">
-                              <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                            </div>
-                          ) : (
-                            <div className="w-full shrink-0 sm:w-auto sm:pt-0.5">
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild disabled={!canEditTodayState}>
-                                <Button
-                                  variant="outline"
-                                  className={cn(
-                                    'h-8 w-full sm:w-auto sm:min-w-[200px] justify-between gap-2 rounded-md border px-3 text-xs font-medium shadow-none',
-                                    !canEditTodayState && 'cursor-not-allowed opacity-60'
-                                  )}
-                                  style={
-                                    cur
-                                      ? {
-                                          borderColor: cur.color,
-                                          backgroundColor: calendarStateWash(cur.value, 14),
-                                        }
-                                      : undefined
-                                  }
-                                  title={
-                                    !canEditTodayState
-                                      ? isVesselAccount && aisTrackingEnabled
-                                        ? 'Turn off AIS tracking to log state manually.'
-                                        : 'You can only view vessel logs in this mode.'
-                                      : undefined
-                                  }
-                                >
-                                  <span className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                                    {cur && TodayTriggerIcon ? (
-                                      <>
-                                        <span
-                                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
-                                          style={calendarStateIconTileStyle(cur.value)}
-                                        >
-                                          <TodayTriggerIcon className="h-3.5 w-3.5" />
-                                        </span>
-                                        <span className="min-w-0 truncate" style={{ color: cur.color }}>
-                                          {cur.label}
-                                        </span>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-muted">
-                                          <Ship className="h-3.5 w-3.5 text-muted-foreground" />
-                                        </span>
-                                        <span className="truncate text-muted-foreground">Set state for today</span>
-                                      </>
-                                    )}
-                                  </span>
-                                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent
-                                align="end"
-                                className="w-[min(100vw-2rem,var(--radix-dropdown-menu-trigger-width))] sm:min-w-[240px]"
-                              >
-                                {todayStatesForPicker.map((state) => {
-                                  const StateIcon = state.icon;
-                                  const isActive = todayStatusValue === state.value;
-                                  return (
-                                    <DropdownMenuItem
-                                      key={state.value}
-                                      className="gap-2 py-2.5"
-                                      onSelect={() => {
-                                        void handleTodayStateChange(state.value);
-                                      }}
-                                    >
-                                      <StateIcon className="h-4 w-4 shrink-0" style={{ color: state.color }} />
-                                      <span className="flex-1">{state.label}</span>
-                                      {isActive && <Check className="h-4 w-4 shrink-0" style={{ color: state.color }} />}
-                                    </DropdownMenuItem>
-                                  );
-                                })}
-                                {todayStatusValue && (
-                                  <>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem
-                                      className="gap-2 py-2.5 text-destructive focus:text-destructive"
-                                      onSelect={() => {
-                                        void handleRemoveTodayState();
-                                      }}
-                                    >
-                                      <XCircle className="h-4 w-4 shrink-0" />
-                                      <span>Remove today&apos;s state</span>
-                                    </DropdownMenuItem>
-                                  </>
-                                )}
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
-                  </div>
-                </DailyLogPanel>
-
-                {/* Right: Part of active passage — same compact layout */}
-                {todayStatusValue !== 'on-leave' && (
-                <DailyLogPanel>
-                  <div className="border-b border-border bg-muted/40 px-4 py-2.5">
-                    <p className="text-xs font-medium text-foreground">Part of active passage</p>
-                  </div>
-                  <div className="p-4 sm:p-5">
-                    {(() => {
-                      const canEditLogbookExtras = !isVesselLinked && !(isCaptain && captainViewMode === 'vessel');
-                      const hasTodayState = !!todayStatusValue;
-                      const isUnderwayToday = todayStatusValue === 'underway';
-                      const passageDisabled =
-                        isTogglingPartOfActivePassage ||
-                        !canEditLogbookExtras ||
-                        !hasTodayState ||
-                        (!isPartOfActivePassageToday && isUnderwayToday);
-
-                      return (
-                        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
-                          <div className="flex min-w-0 flex-1 gap-3">
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-emerald-500/25 bg-emerald-500/10">
-                              <Ship className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                            </div>
-                            <div className="min-w-0 flex-1 space-y-1.5">
-                              <div className="flex flex-wrap items-center gap-2 gap-y-1">
-                                <h3 className="text-sm font-medium tracking-tight">Part of active passage</h3>
-                                {!canEditLogbookExtras && (
-                                  <Badge variant="secondary" className="text-[10px] font-medium uppercase">
-                                    View only
-                                  </Badge>
-                                )}
-                                {canEditLogbookExtras && isPartOfActivePassageToday && (
-                                  <Badge
-                                    variant="secondary"
-                                    className="border-emerald-500/25 bg-emerald-500/10 text-[10px] font-medium uppercase text-emerald-800 dark:text-emerald-300"
-                                  >
-                                    Marked
-                                  </Badge>
-                                )}
-                                {canEditLogbookExtras && hasTodayState && isUnderwayToday && !isPartOfActivePassageToday && (
-                                  <Badge variant="secondary" className="text-[10px] font-medium uppercase">
-                                    Underway — not needed
-                                  </Badge>
-                                )}
-                              </div>
-                              <p className="text-xs text-muted-foreground">
-                                <span className="font-medium text-foreground/80">
-                                  {format(new Date(), 'EEEE')}
-                                </span>
-                                {' · '}
-                                {format(new Date(), 'MMMM d, yyyy')}
-                                <span className="text-muted-foreground/80"> · </span>
-                                {currentVessel.name}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="w-full shrink-0 sm:w-auto sm:pt-0.5">
-                            <Button
-                              onClick={handleTogglePartOfActivePassage}
-                              disabled={passageDisabled}
-                              title={
-                                !canEditLogbookExtras
-                                  ? 'You can only view vessel logs in this mode.'
-                                  : !hasTodayState
-                                    ? 'Set today’s vessel state first.'
-                                    : !isPartOfActivePassageToday && isUnderwayToday
-                                      ? 'Underway already counts as at sea.'
-                                      : undefined
-                              }
-                              className={cn(
-                                'h-8 w-full justify-center gap-2 rounded-md px-3 text-xs font-medium sm:min-w-[200px]',
-                                passageDisabled && 'cursor-not-allowed opacity-60',
-                                !passageDisabled &&
-                                  (isPartOfActivePassageToday
-                                    ? 'bg-red-600 text-white hover:bg-red-700'
-                                    : 'bg-emerald-600 text-white hover:bg-emerald-700')
-                              )}
-                            >
-                              {isTogglingPartOfActivePassage ? (
-                                <>
-                                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                                  {isPartOfActivePassageToday ? 'Removing…' : 'Recording…'}
-                                </>
-                              ) : !hasTodayState ? (
-                                <>
-                                  <Ship className="h-3.5 w-3.5 shrink-0" />
-                                  Set state first
-                                </>
-                              ) : isPartOfActivePassageToday ? (
-                                <>
-                                  <Square className="h-3.5 w-3.5 shrink-0" />
-                                  Remove passage mark
-                                </>
-                              ) : isUnderwayToday ? (
-                                <>
-                                  <Ship className="h-3.5 w-3.5 shrink-0" />
-                                  Not applicable
-                                </>
-                              ) : (
-                                <>
-                                  <Play className="h-3.5 w-3.5 shrink-0" />
-                                  Mark passage day
-                                </>
-                              )}
+                              </span>
+                              <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
                             </Button>
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-                </DailyLogPanel>
-                )}
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-[min(100vw-2rem,240px)] sm:min-w-[240px]">
+                            {todayStatesForPicker.map((state) => {
+                              const StateIcon = state.icon;
+                              const isActive = todayStatusValue === state.value;
+                              return (
+                                <DropdownMenuItem
+                                  key={state.value}
+                                  className="gap-2 py-2.5"
+                                  onSelect={() => {
+                                    void handleTodayStateChange(state.value);
+                                  }}
+                                >
+                                  <StateIcon className="h-4 w-4 shrink-0" style={{ color: state.color }} />
+                                  <span className="flex-1">{state.label}</span>
+                                  {isActive && <Check className="h-4 w-4 shrink-0" style={{ color: state.color }} />}
+                                </DropdownMenuItem>
+                              );
+                            })}
+                            {todayStatusValue ? (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  className="gap-2 py-2.5 text-destructive focus:text-destructive"
+                                  onSelect={() => {
+                                    void handleRemoveTodayState();
+                                  }}
+                                >
+                                  <XCircle className="h-4 w-4 shrink-0" />
+                                  <span>Remove today&apos;s state</span>
+                                </DropdownMenuItem>
+                              </>
+                            ) : null}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                        {canEditTodayState && todayStatusValue === 'on-leave' ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="h-8 w-full gap-1.5 rounded-md border-border text-xs font-medium shadow-none"
+                            disabled={isBackingOnboard}
+                            onClick={() => void handleBackOnboard()}
+                          >
+                            {isBackingOnboard ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Radio className="h-3.5 w-3.5" />
+                            )}
+                            Back onboard
+                          </Button>
+                        ) : null}
+                      </div>
+                    )}
+                  </DailyLogActionTile>
+                );
+              })()}
+
+              {todayStatusValue !== 'on-leave' &&
+                (() => {
+                  const canEditLogbookExtras =
+                    !isVesselLinked && !(isCaptain && captainViewMode === 'vessel');
+                  const hasTodayState = !!todayStatusValue;
+                  const isUnderwayToday = todayStatusValue === 'underway';
+                  const passageDisabled =
+                    isTogglingPartOfActivePassage ||
+                    !canEditLogbookExtras ||
+                    !hasTodayState ||
+                    (!isPartOfActivePassageToday && isUnderwayToday);
+
+                  return (
+                    <DailyLogActionTile
+                      title="Active passage"
+                      description="Mark today as part of a passage when not underway."
+                      icon={Ship}
+                      iconClassName="border-emerald-500/25 bg-emerald-500/10"
+                      badge={
+                        !canEditLogbookExtras ? (
+                          <Badge variant="secondary" className="text-[10px] font-medium uppercase">
+                            View only
+                          </Badge>
+                        ) : isPartOfActivePassageToday ? (
+                          <Badge
+                            variant="secondary"
+                            className="border-emerald-500/25 bg-emerald-500/10 text-[10px] font-medium uppercase text-emerald-800 dark:text-emerald-300"
+                          >
+                            Marked
+                          </Badge>
+                        ) : hasTodayState && isUnderwayToday ? (
+                          <Badge variant="secondary" className="text-[10px] font-medium uppercase">
+                            Not needed
+                          </Badge>
+                        ) : null
+                      }
+                    >
+                      <Button
+                        onClick={handleTogglePartOfActivePassage}
+                        disabled={passageDisabled}
+                        title={
+                          !canEditLogbookExtras
+                            ? 'You can only view vessel logs in this mode.'
+                            : !hasTodayState
+                              ? "Set today's vessel state first."
+                              : !isPartOfActivePassageToday && isUnderwayToday
+                                ? 'Underway already counts as at sea.'
+                                : undefined
+                        }
+                        className={cn(
+                          'h-8 w-full justify-center gap-2 rounded-md px-3 text-xs font-medium',
+                          passageDisabled && 'cursor-not-allowed opacity-60',
+                          !passageDisabled &&
+                            (isPartOfActivePassageToday
+                              ? 'bg-red-600 text-white hover:bg-red-700'
+                              : 'bg-emerald-600 text-white hover:bg-emerald-700'),
+                        )}
+                      >
+                        {isTogglingPartOfActivePassage ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                            {isPartOfActivePassageToday ? 'Removing…' : 'Recording…'}
+                          </>
+                        ) : !hasTodayState ? (
+                          <>
+                            <Ship className="h-3.5 w-3.5 shrink-0" />
+                            Set state first
+                          </>
+                        ) : isPartOfActivePassageToday ? (
+                          <>
+                            <Square className="h-3.5 w-3.5 shrink-0" />
+                            Remove mark
+                          </>
+                        ) : isUnderwayToday ? (
+                          <>
+                            <Ship className="h-3.5 w-3.5 shrink-0" />
+                            Not applicable
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-3.5 w-3.5 shrink-0" />
+                            Mark passage day
+                          </>
+                        )}
+                      </Button>
+                    </DailyLogActionTile>
+                  );
+                })()}
+
+              {isOfficer &&
+                (() => {
+                  const canEditLogbookExtras =
+                    !isVesselLinked && !(isCaptain && captainViewMode === 'vessel');
+                  return (
+                    <DailyLogActionTile
+                      title="On watch"
+                      description="Log watch while at anchor."
+                      icon={Clock}
+                      badge={
+                        !canEditLogbookExtras ? (
+                          <Badge variant="secondary" className="text-[10px] font-medium uppercase">
+                            View only
+                          </Badge>
+                        ) : !canLogWatch ? (
+                          <Badge
+                            variant="secondary"
+                            className="border-orange-500/30 bg-orange-500/10 text-[10px] font-medium uppercase text-orange-800 dark:text-orange-300"
+                          >
+                            Needs at anchor
+                          </Badge>
+                        ) : isOnWatchToday ? (
+                          <Badge
+                            variant="secondary"
+                            className="border-emerald-500/25 bg-emerald-500/10 text-[10px] font-medium uppercase text-emerald-800 dark:text-emerald-300"
+                          >
+                            On watch
+                          </Badge>
+                        ) : null
+                      }
+                    >
+                      <Button
+                        onClick={handleToggleWatch}
+                        disabled={isTogglingWatch || !canLogWatch || !canEditLogbookExtras}
+                        title={
+                          !canEditLogbookExtras
+                            ? 'You can only view vessel logs in this mode.'
+                            : !canLogWatch
+                              ? "Set today's vessel state to At Anchor to log watch."
+                              : undefined
+                        }
+                        className={cn(
+                          'h-8 w-full justify-center gap-2 rounded-md px-3 text-xs font-medium',
+                          !canLogWatch || !canEditLogbookExtras
+                            ? 'cursor-not-allowed opacity-60'
+                            : isOnWatchToday
+                              ? 'bg-red-600 text-white hover:bg-red-700'
+                              : 'bg-sky-600 text-white hover:bg-sky-700',
+                        )}
+                      >
+                        {isTogglingWatch ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                            {isOnWatchToday ? 'Removing…' : 'Recording…'}
+                          </>
+                        ) : !canLogWatch ? (
+                          <>
+                            <Anchor className="h-3.5 w-3.5 shrink-0" />
+                            Needs at anchor
+                          </>
+                        ) : isOnWatchToday ? (
+                          <>
+                            <Square className="h-3.5 w-3.5 shrink-0" />
+                            Remove watch
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-3.5 w-3.5 shrink-0" />
+                            Record watch
+                          </>
+                        )}
+                      </Button>
+                    </DailyLogActionTile>
+                  );
+                })()}
             </div>
 
             {isVesselAccount && currentVessel && (
@@ -4366,7 +4352,7 @@ export default function CurrentPage() {
             {/* Monthly Calendar - Updated to match calendar page */}
             <DailyLogSection
               title="Monthly calendar"
-              description={`View and update your vessel status for ${currentVessel.name}. Click dates to update states.`}
+              description={`Tap a day to update state on ${currentVessel.name}. Use range mode for multi-day changes.`}
               action={
                 <div className="flex items-center gap-0.5 rounded-md border border-border bg-muted/40 p-0.5">
                   <Button

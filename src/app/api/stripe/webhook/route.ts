@@ -15,6 +15,10 @@ import {
   reconcileCrewPersonalPlansForManager,
   shouldSkipStripeTierSyncWhilePaused,
 } from "@/lib/crew-personal-plan-on-vessel";
+import {
+  accrueCommissionFromInvoice,
+  clawbackCommissionForInvoice,
+} from "@/lib/ambassador/commission";
 
 export const runtime = "nodejs";
 
@@ -883,30 +887,65 @@ export async function POST(req: NextRequest) {
       }
 
       /**
-       * invoice.paid → optional email (idempotent)
+       * invoice.paid → ambassador commission accrual + optional email (idempotent)
        */
       case "invoice.paid": {
+        const invoice = event.data.object as StripeType.Invoice;
+        const customerId = invoice.customer as string;
+        const amountPaid = typeof invoice.amount_paid === "number" ? invoice.amount_paid : 0;
+
+        let userRow: { id: string; email: string | null; subscription_tier: string | null } | null =
+          null;
+
+        if (customerId) {
+          const { data, error: userErr } = await supabaseAdmin
+            .from("users")
+            .select("id, email, subscription_tier")
+            .eq("stripe_customer_id", customerId)
+            .maybeSingle();
+          if (userErr) console.error("[EMAIL] DB lookup error:", userErr);
+          userRow = data;
+        }
+
+        // Ambassador commission (idempotent on stripe invoice id; independent of email log)
+        if (userRow?.id && amountPaid > 0 && invoice.id) {
+          const paidAt = invoice.status_transitions?.paid_at
+            ? new Date(invoice.status_transitions.paid_at * 1000)
+            : new Date();
+          const paymentIntent =
+            typeof invoice.payment_intent === "string"
+              ? invoice.payment_intent
+              : invoice.payment_intent &&
+                  typeof invoice.payment_intent === "object" &&
+                  "id" in invoice.payment_intent
+                ? String((invoice.payment_intent as { id: string }).id)
+                : null;
+
+          try {
+            const accrual = await accrueCommissionFromInvoice({
+              userId: userRow.id,
+              stripeInvoiceId: invoice.id,
+              stripePaymentIntentId: paymentIntent,
+              amountPaidMajor: amountPaid / 100,
+              invoicePaidAt: paidAt,
+              currency: invoice.currency || "gbp",
+            });
+            console.log("[AMBASSADOR] invoice.paid accrual:", accrual);
+          } catch (ambErr) {
+            console.error("[AMBASSADOR] invoice.paid accrual failed:", ambErr);
+          }
+        }
+
         if (await emailAlreadySent(event.id)) {
           console.log("[EMAIL] Skipping duplicate invoice.paid email:", event.id);
           break;
         }
-
-        const invoice = event.data.object as StripeType.Invoice;
-        const customerId = invoice.customer as string;
 
         if (!customerId) {
           console.warn("[EMAIL] invoice.paid missing customer id");
           await markEmailSent({ stripe_event_id: event.id, email_type: "invoice.paid" });
           break;
         }
-
-        const { data: userRow, error: userErr } = await supabaseAdmin
-          .from("users")
-          .select("id, email, subscription_tier")
-          .eq("stripe_customer_id", customerId)
-          .maybeSingle();
-
-        if (userErr) console.error("[EMAIL] DB lookup error:", userErr);
 
         if (!userRow?.email) {
           console.warn("[EMAIL] No user/email found for customer:", customerId);
@@ -951,6 +990,28 @@ export async function POST(req: NextRequest) {
           // If it failed, we do NOT mark as sent so Stripe retry can re-attempt
         }
 
+        break;
+      }
+
+      case "charge.refunded": {
+        const charge = event.data.object as StripeType.Charge;
+        const invoiceId =
+          typeof charge.invoice === "string"
+            ? charge.invoice
+            : charge.invoice && typeof charge.invoice === "object" && "id" in charge.invoice
+              ? String((charge.invoice as { id: string }).id)
+              : null;
+
+        if (invoiceId) {
+          try {
+            const result = await clawbackCommissionForInvoice(invoiceId);
+            console.log("[AMBASSADOR] charge.refunded clawback:", result);
+          } catch (ambErr) {
+            console.error("[AMBASSADOR] charge.refunded clawback failed:", ambErr);
+          }
+        } else {
+          console.warn("[AMBASSADOR] charge.refunded missing invoice id", charge.id);
+        }
         break;
       }
 

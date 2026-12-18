@@ -1877,3 +1877,98 @@ export async function deleteFeedback(
 
   if (error) throw error;
 }
+
+export type FeedbackMessageRole = 'user' | 'admin';
+
+export interface FeedbackMessage {
+  id: string;
+  feedbackId: string;
+  senderId: string | null;
+  senderRole: FeedbackMessageRole;
+  body: string;
+  createdAt: string;
+}
+
+function mapFeedbackMessage(row: {
+  id: string;
+  feedback_id: string;
+  sender_id: string | null;
+  sender_role: string;
+  body: string;
+  created_at: string;
+}): FeedbackMessage {
+  return {
+    id: row.id,
+    feedbackId: row.feedback_id,
+    senderId: row.sender_id,
+    senderRole: row.sender_role === 'admin' ? 'admin' : 'user',
+    body: row.body,
+    createdAt: row.created_at,
+  };
+}
+
+/**
+ * Load chat messages for a feedback thread (oldest → newest).
+ */
+export async function getFeedbackMessages(
+  supabase: SupabaseClient,
+  feedbackId: string,
+): Promise<FeedbackMessage[]> {
+  const { data, error } = await supabase
+    .from('feedback_messages')
+    .select('id, feedback_id, sender_id, sender_role, body, created_at')
+    .eq('feedback_id', feedbackId)
+    .order('created_at', { ascending: true });
+
+  if (error) throw error;
+  return (data || []).map(mapFeedbackMessage);
+}
+
+/**
+ * Post a chat message on a feedback thread.
+ * Admins also mirror the latest body onto feedback.admin_response for legacy unread badges.
+ */
+export async function sendFeedbackMessage(
+  supabase: SupabaseClient,
+  args: {
+    feedbackId: string;
+    senderId: string;
+    senderRole: FeedbackMessageRole;
+    body: string;
+  },
+): Promise<FeedbackMessage> {
+  const body = args.body.trim();
+  if (!body) {
+    throw new Error('Message cannot be empty.');
+  }
+
+  const { data, error } = await supabase
+    .from('feedback_messages')
+    .insert({
+      feedback_id: args.feedbackId,
+      sender_id: args.senderId,
+      sender_role: args.senderRole,
+      body,
+    })
+    .select('id, feedback_id, sender_id, sender_role, body, created_at')
+    .single();
+
+  if (error) throw error;
+
+  if (args.senderRole === 'admin') {
+    const { error: mirrorError } = await supabase
+      .from('feedback')
+      .update({
+        admin_response: body,
+        admin_response_at: new Date().toISOString(),
+        admin_response_read_at: null,
+        responded_by: args.senderId,
+      })
+      .eq('id', args.feedbackId);
+    if (mirrorError) {
+      console.warn('[FEEDBACK] Mirrored admin_response update failed:', mirrorError);
+    }
+  }
+
+  return mapFeedbackMessage(data);
+}

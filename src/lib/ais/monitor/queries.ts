@@ -180,6 +180,8 @@ export async function getRequestStats(
     distinctVessels: num(row.distinct_vessels),
     lastRequestAt: str(row.last_request_at),
     lastSuccessAt: str(row.last_success_at),
+    creditsTotal: num(row.credits_total),
+    creditsKnown: num(row.credits_known),
   };
 }
 
@@ -215,7 +217,7 @@ export async function getSchedulerHealth(): Promise<AisMonitorSchedulerHealth> {
 export async function getTimeseriesPoints(
   from: string,
   to: string,
-  bucket: 'hour' | 'day',
+  bucket: '15min' | 'hour' | '6hour' | 'day',
   vesselId: string | null = null,
 ): Promise<AisMonitorTimeseriesPoint[]> {
   const { data, error } = await supabaseAdmin.rpc('admin_ais_monitor_timeseries', {
@@ -231,6 +233,7 @@ export async function getTimeseriesPoints(
     succeeded: num(r.succeeded),
     failed: num(r.failed),
     avgResponseMs: numOrNull(r.avg_response_ms),
+    creditsTotal: num(r.credits_total),
   }));
 }
 
@@ -281,6 +284,17 @@ export async function getAisMonitorSummary(): Promise<AisMonitorSummary> {
   ]);
 
   const alerts = computeAisMonitorAlerts({ last1h, last24h, scheduler, nowMs });
+  const eurPerCreditRaw = process.env.DATALASTIC_EUR_PER_CREDIT;
+  const eurPerCredit =
+    eurPerCreditRaw && Number.isFinite(Number(eurPerCreditRaw)) && Number(eurPerCreditRaw) >= 0
+      ? Number(eurPerCreditRaw)
+      : null;
+  const monthCreditsUnknown = Math.max(0, month.total - month.creditsKnown);
+  const monthEstimatedEur =
+    eurPerCredit != null && month.creditsKnown > 0
+      ? Math.round(month.creditsTotal * eurPerCredit * 10_000) / 10_000
+      : null;
+
   return {
     generatedAt: now,
     health: computeAisMonitorHealth({ alerts, last24h, scheduler }),
@@ -293,9 +307,18 @@ export async function getAisMonitorSummary(): Promise<AisMonitorSummary> {
     savings,
     triggers24h,
     cost: {
-      available: false,
+      available: month.creditsKnown > 0,
       reason:
-        'Datalastic does not report per-request credits and no pricing source is configured, so cost is not estimated.',
+        month.creditsKnown > 0
+          ? monthCreditsUnknown > 0
+            ? `Sum of recorded X-Request-Cost credits. ${monthCreditsUnknown} fetch(es) this month have no credit value yet (pre-instrumentation or variable endpoints).`
+            : 'Sum of Datalastic X-Request-Cost credits stored on each fetch.'
+          : 'No provider_credits_used values yet. New fetches store X-Request-Cost from Datalastic; older rows stay unknown.',
+      monthCredits: month.creditsTotal,
+      monthCreditsKnown: month.creditsKnown,
+      monthCreditsUnknown,
+      monthEstimatedEur,
+      eurPerCredit,
     },
   };
 }
@@ -429,6 +452,7 @@ const FETCH_COLUMNS =
 function mapFetchRow(
   r: Record<string, unknown>,
   identities: Map<string, AisMonitorVesselIdentity>,
+  detectedState: string | null = null,
 ): AisMonitorFetchRow {
   const vesselId = str(r.vessel_id);
   const identity = vesselId ? identities.get(vesselId) : undefined;
@@ -451,7 +475,69 @@ function mapFetchRow(
     scheduledReason: str(r.scheduled_reason),
     providerCalled: r.provider_called !== false,
     vessel: identity ? { id: identity.id, name: identity.name } : null,
+    detectedState,
   };
+}
+
+/** Match list-page fetches to ais_observations in one range query. */
+async function loadDetectedStatesForFetches(
+  rows: AisMonitorFetchRow[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const candidates = rows.filter(
+    (r) =>
+      r.success &&
+      r.vesselId &&
+      (r.endpoint ?? 'vessel') === 'vessel' &&
+      r.providerCalled,
+  );
+  if (candidates.length === 0) return out;
+
+  const vesselIds = Array.from(new Set(candidates.map((r) => r.vesselId!)));
+  let minMs = Infinity;
+  let maxMs = 0;
+  for (const r of candidates) {
+    const t = Date.parse(r.requestedAt);
+    if (!Number.isFinite(t)) continue;
+    if (t < minMs) minMs = t;
+    if (t > maxMs) maxMs = t;
+  }
+  if (!Number.isFinite(minMs) || maxMs <= 0) return out;
+
+  const { data, error } = await supabaseAdmin
+    .from('ais_observations')
+    .select('vessel_id, fetched_at, seajourney_state')
+    .in('vessel_id', vesselIds)
+    .gte('fetched_at', new Date(minMs).toISOString())
+    .lte('fetched_at', new Date(maxMs + 2 * 60_000).toISOString())
+    .order('fetched_at', { ascending: true })
+    .limit(2000);
+
+  if (error) {
+    console.warn('[ais-monitor] detected-state lookup failed', error.message);
+    return out;
+  }
+
+  const byVessel = new Map<string, Array<{ fetchedAt: number; state: string }>>();
+  for (const row of (data ?? []) as Record<string, unknown>[]) {
+    const vid = str(row.vessel_id);
+    const state = str(row.seajourney_state);
+    const fetchedAt = Date.parse(String(row.fetched_at));
+    if (!vid || !state || !Number.isFinite(fetchedAt)) continue;
+    const list = byVessel.get(vid) ?? [];
+    list.push({ fetchedAt, state });
+    byVessel.set(vid, list);
+  }
+
+  for (const r of candidates) {
+    const list = byVessel.get(r.vesselId!);
+    if (!list?.length) continue;
+    const start = Date.parse(r.requestedAt);
+    const end = start + 2 * 60_000;
+    const match = list.find((o) => o.fetchedAt >= start && o.fetchedAt <= end);
+    if (match) out.set(r.id, match.state);
+  }
+  return out;
 }
 
 export type AisMonitorFetchQuery = {
@@ -507,8 +593,12 @@ export async function getAisMonitorFetches(q: AisMonitorFetchQuery): Promise<Ais
 
   const rows = (data ?? []) as unknown as Record<string, unknown>[];
   const identities = await loadVesselIdentities(rows.map((r) => str(r.vessel_id)));
+  const mapped = rows.map((r) => mapFetchRow(r, identities));
+  const detected = await loadDetectedStatesForFetches(mapped);
   return {
-    rows: rows.map((r) => mapFetchRow(r, identities)),
+    rows: mapped.map((r) =>
+      detected.has(r.id) ? { ...r, detectedState: detected.get(r.id)! } : r,
+    ),
     total: count ?? rows.length,
     page,
     pageSize,
@@ -530,19 +620,22 @@ export async function getAisMonitorFetchDetail(fetchId: string): Promise<AisMoni
   const raw = data as unknown as Record<string, unknown>;
   const vesselId = str(raw.vessel_id);
   const identities = await loadVesselIdentities([vesselId]);
-  const fetch = mapFetchRow(raw, identities);
-
   let observation: AisMonitorObservation | null = null;
-  if (vesselId && fetch.success && (fetch.endpoint ?? 'vessel') === 'vessel') {
+  if (
+    vesselId &&
+    raw.success === true &&
+    (toEndpoint(raw.endpoint) ?? 'vessel') === 'vessel'
+  ) {
     // The observation is written between the provider response and the log insert.
-    const windowEnd = new Date(Date.parse(fetch.requestedAt) + 2 * 60_000).toISOString();
+    const requestedAt = String(raw.requested_at);
+    const windowEnd = new Date(Date.parse(requestedAt) + 2 * 60_000).toISOString();
     const { data: obs, error: obsError } = await supabaseAdmin
       .from('ais_observations')
       .select(
         'id, fetched_at, provider_timestamp, seajourney_state, speed_kn, course, heading, latitude, longitude, raw_navigation_status',
       )
       .eq('vessel_id', vesselId)
-      .gte('fetched_at', fetch.requestedAt)
+      .gte('fetched_at', requestedAt)
       .lte('fetched_at', windowEnd)
       .order('fetched_at', { ascending: true })
       .limit(1)
@@ -564,6 +657,8 @@ export async function getAisMonitorFetchDetail(fetchId: string): Promise<AisMoni
       };
     }
   }
+
+  const fetch = mapFetchRow(raw, identities, observation?.state ?? null);
 
   const consumers = vesselId
     ? await getAisMonitorConsumers(vesselId, { id: fetch.id, requestedAt: fetch.requestedAt, success: fetch.success })
@@ -678,26 +773,23 @@ export async function getAisMonitorConsumers(
   }
 
   const crewList = userIds.filter((id) => id !== managerId);
-  const [usersRes, leaveRes, lastSamplesRes, lastVesselSampleRes] = await Promise.all([
+  const [usersRes, dailyRes, lastSamplesRes, lastVesselSampleRes] = await Promise.all([
     supabaseAdmin
       .from('users')
       .select(
         'id, first_name, last_name, username, email, role, subscription_tier, subscription_status, cancel_at_period_end, current_period_end, ais_live_tracking_enabled',
       )
       .in('id', userIds),
-    crewList.length
-      ? supabaseAdmin
-          .from('daily_state_logs')
-          .select('user_id')
-          .eq('vessel_id', vesselId)
-          .eq('date', asOfDate)
-          .eq('state', 'on-leave')
-          .in('user_id', crewList)
-      : Promise.resolve({ data: [], error: null }),
+    supabaseAdmin
+      .from('daily_state_logs')
+      .select('user_id, state')
+      .eq('vessel_id', vesselId)
+      .eq('date', asOfDate)
+      .in('user_id', userIds),
     crewList.length
       ? supabaseAdmin
           .from('crew_ais_state_samples')
-          .select('user_id, sampled_at')
+          .select('user_id, sampled_at, state')
           .eq('vessel_id', vesselId)
           .in('user_id', crewList)
           .order('sampled_at', { ascending: false })
@@ -705,23 +797,39 @@ export async function getAisMonitorConsumers(
       : Promise.resolve({ data: [], error: null }),
     supabaseAdmin
       .from('vessel_ais_state_samples')
-      .select('sampled_at')
+      .select('sampled_at, state')
       .eq('vessel_id', vesselId)
       .order('sampled_at', { ascending: false })
       .limit(1)
       .maybeSingle(),
   ]);
   if (usersRes.error) fail('users lookup', usersRes.error);
-  if (leaveRes.error) fail('leave lookup', leaveRes.error);
+  if (dailyRes.error) fail('daily state lookup', dailyRes.error);
   if (lastSamplesRes.error) fail('last samples lookup', lastSamplesRes.error);
   if (lastVesselSampleRes.error) fail('last vessel sample lookup', lastVesselSampleRes.error);
 
-  const onLeave = new Set(((leaveRes.data ?? []) as Record<string, unknown>[]).map((r) => String(r.user_id)));
-  const lastSample = new Map<string, string>();
+  const dailyStateByUser = new Map<string, string>();
+  for (const r of (dailyRes.data ?? []) as Record<string, unknown>[]) {
+    const id = String(r.user_id);
+    const state = str(r.state);
+    if (state) dailyStateByUser.set(id, state);
+  }
+  const onLeave = new Set(
+    [...dailyStateByUser.entries()].filter(([, state]) => state === 'on-leave').map(([id]) => id),
+  );
+  const lastSampleAt = new Map<string, string>();
+  const lastSampleState = new Map<string, string>();
   for (const r of (lastSamplesRes.data ?? []) as Record<string, unknown>[]) {
     const id = String(r.user_id);
-    if (!lastSample.has(id)) lastSample.set(id, String(r.sampled_at));
+    if (lastSampleAt.has(id)) continue;
+    lastSampleAt.set(id, String(r.sampled_at));
+    const state = str(r.state);
+    if (state) lastSampleState.set(id, state);
   }
+  const vesselLastSampleAt = str(lastVesselSampleRes.data?.sampled_at);
+  const vesselLastSampleState = str(
+    (lastVesselSampleRes.data as Record<string, unknown> | null | undefined)?.state,
+  );
   const users = new Map(((usersRes.data ?? []) as Record<string, unknown>[]).map((u) => [String(u.id), u]));
 
   const accounts: AisMonitorConsumer[] = [];
@@ -734,6 +842,7 @@ export async function getAisMonitorConsumers(
       email: str(u.email),
       role: str(u.role),
       subscriptionTier: str(u.subscription_tier),
+      dailyState: dailyStateByUser.get(id) ?? null,
     };
 
     if (id === managerId) {
@@ -747,7 +856,8 @@ export async function getAisMonitorConsumers(
         receiving,
         reason: receiving ? null : 'Vessel is not being polled',
         usedThisFetch: fetchWindow ? receiving && vesselSampleInWindow : null,
-        lastSampleAt: receiving ? str(lastVesselSampleRes.data?.sampled_at) : null,
+        lastSampleAt: vesselLastSampleAt,
+        lastSampleState: vesselLastSampleState,
       });
       continue;
     }
@@ -773,7 +883,8 @@ export async function getAisMonitorConsumers(
       receiving,
       reason,
       usedThisFetch: fetchWindow ? windowSamples.has(id) : null,
-      lastSampleAt: lastSample.get(id) ?? null,
+      lastSampleAt: lastSampleAt.get(id) ?? null,
+      lastSampleState: lastSampleState.get(id) ?? null,
     });
   }
 

@@ -28,6 +28,10 @@ export type AisMonitorRequestStats = {
   distinctVessels: number;
   lastRequestAt: string | null;
   lastSuccessAt: string | null;
+  /** Sum of provider_credits_used in the window (0 when none recorded). */
+  creditsTotal: number;
+  /** Rows that have a non-null provider_credits_used. */
+  creditsKnown: number;
 };
 
 export type AisMonitorTrackingModeCounts = {
@@ -110,7 +114,23 @@ export type AisMonitorSummary = {
   alerts: AisMonitorAlert[];
   savings: AisMonitorSavings;
   triggers24h: AisMonitorTriggerBreakdownRow[];
-  cost: { available: false; reason: string };
+  cost: {
+    /** True when at least one fetch in the month has credits recorded. */
+    available: boolean;
+    reason: string;
+    /** Credits billed this UTC month (sum of provider_credits_used). */
+    monthCredits: number;
+    /** Fetches this month with a known credit cost. */
+    monthCreditsKnown: number;
+    /** Fetches this month with unknown credit cost. */
+    monthCreditsUnknown: number;
+    /**
+     * Optional EUR estimate when DATALASTIC_EUR_PER_CREDIT is configured.
+     * Null when the env rate is unset.
+     */
+    monthEstimatedEur: number | null;
+    eurPerCredit: number | null;
+  };
 };
 
 export type AisMonitorTimeseriesPoint = {
@@ -119,11 +139,15 @@ export type AisMonitorTimeseriesPoint = {
   succeeded: number;
   failed: number;
   avgResponseMs: number | null;
+  /** Sum of provider_credits_used in this bucket (0 when none recorded). */
+  creditsTotal: number;
 };
+
+export type AisMonitorTimeseriesBucket = '15min' | 'hour' | '6hour' | 'day';
 
 export type AisMonitorTimeseries = {
   range: AisMonitorRange;
-  bucket: 'hour' | 'day';
+  bucket: AisMonitorTimeseriesBucket;
   from: string;
   to: string;
   vesselId: string | null;
@@ -195,6 +219,8 @@ export type AisMonitorVesselsResponse = {
 
 export type AisMonitorFetchRow = AisFetchResult & {
   vessel: Pick<AisMonitorVesselIdentity, 'id' | 'name'> | null;
+  /** SeaJourney state from the matching ais_observation (null if none / failed). */
+  detectedState: string | null;
 };
 
 export type AisMonitorFetchPage = {
@@ -241,6 +267,10 @@ export type AisMonitorConsumer = {
   usedThisFetch: boolean | null;
   /** Latest sample this account recorded from the vessel's AIS data. */
   lastSampleAt: string | null;
+  /** Today's daily_state_logs state for this vessel (what their calendar shows). */
+  dailyState: string | null;
+  /** Latest AIS sample state for this account on the vessel (null if never sampled). */
+  lastSampleState: string | null;
 };
 
 export type AisMonitorConsumers = {

@@ -71,6 +71,7 @@ export function CrewAisTrackingCard({
   const [loading, setLoading] = useState(true);
   const [toggling, setToggling] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [backingOnboard, setBackingOnboard] = useState(false);
 
   const activeVesselId = status?.activeVessel?.vesselId ?? null;
   const { ais: centralAis, refresh: refreshCentralAis } = useCentralVesselAis({
@@ -176,6 +177,47 @@ export function CrewAisTrackingCard({
 
   // Provider fetches are owned by adaptive cron. UI updates via Realtime +
   // cache-only central AIS reads — no client auto force-refresh.
+
+  const handleBackOnboard = async () => {
+    if (!accessToken || !activeVesselId || backingOnboard) return;
+    setBackingOnboard(true);
+    try {
+      const res = await fetch('/api/crew-rotation/back-onboard', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          vesselId: activeVesselId,
+          dateIso: format(new Date(), 'yyyy-MM-dd'),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not return onboard');
+      }
+      const stateLabel =
+        STATE_LABELS[data.todayState as string] || data.todayState || 'onboard';
+      toast({
+        title: 'Back onboard',
+        description:
+          data.mode === 'ais'
+            ? `AIS tracking resumed · today set to ${stateLabel}.`
+            : `Today set to ${stateLabel}.`,
+      });
+      onStateUpdatedRef.current?.();
+      await loadStatus();
+    } catch (err) {
+      toast({
+        title: 'Could not return onboard',
+        description: err instanceof Error ? err.message : 'Unexpected error',
+        variant: 'destructive',
+      });
+    } finally {
+      setBackingOnboard(false);
+    }
+  };
 
   const handleToggle = async (enabled: boolean) => {
     if (!accessToken) return;
@@ -318,7 +360,8 @@ export function CrewAisTrackingCard({
               ) : onLeaveToday && status?.enabled ? (
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   AIS sea-service tracking paused — you are currently marked as On
-                  Leave. Vessel AIS tracking continues for onboard crew.
+                  Leave. Use Back onboard to resume tracking with the vessel&apos;s
+                  current AIS state.
                 </p>
               ) : status?.lastError ? (
                 <p className="text-xs leading-relaxed text-destructive">{status.lastError}</p>
@@ -333,7 +376,24 @@ export function CrewAisTrackingCard({
               )}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-3 sm:pt-0.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-3 sm:pt-0.5">
+            {onLeaveToday && activeVesselId ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                disabled={backingOnboard}
+                onClick={() => void handleBackOnboard()}
+              >
+                {backingOnboard ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Radio className="h-3.5 w-3.5" />
+                )}
+                Back onboard
+              </Button>
+            ) : null}
             {trackingActive && active?.vesselId && (
               <AisWrongStateReportButton
                 accessToken={accessToken}
@@ -368,7 +428,7 @@ export function CrewAisTrackingCard({
             <Switch
               id="crew-ais-tracking-toggle"
               checked={!!status?.enabled}
-              disabled={toggling || !active || !hasIdentifier}
+              disabled={toggling || !active || !hasIdentifier || onLeaveToday}
               onCheckedChange={handleToggle}
             />
           </div>

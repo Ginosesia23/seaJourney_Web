@@ -32,6 +32,7 @@ import {
   ShieldCheck,
   Mail,
   Megaphone,
+  Handshake,
   MessagesSquare,
   Crosshair,
   FileSignature,
@@ -39,6 +40,7 @@ import {
   RefreshCw,
   Send,
   Route,
+  Compass,
   BookOpen,
   FolderOpen,
   Layers,
@@ -57,6 +59,7 @@ import {
   Target,
   Shield,
   Settings,
+  Bell,
 } from "lucide-react"
 
 import {
@@ -127,6 +130,8 @@ type NavItem = {
   hideForCrewLimited?: boolean;
   /** Platform feature flag — hidden for non-admins when disabled */
   featureFlag?: FeatureFlagKey;
+  /** Only show when the signed-in user is linked to an ambassador profile */
+  ambassadorOnly?: boolean;
 };
 
 type NavGroup = {
@@ -170,6 +175,8 @@ const adminNavGroups: NavGroup[] = [
       { href: "/dashboard/vessel-subscriptions", label: "Vessel plans", icon: Ship, requiredRole: "admin", disabled: false },
       { href: "/dashboard/partner-codes", label: "Partner codes", icon: TicketPercent, requiredRole: "admin", disabled: false },
       { href: "/dashboard/ad-revenue-tracking", label: "Ads tracking", icon: Megaphone, requiredRole: "admin", disabled: false },
+      { href: "/dashboard/admob-earnings", label: "AdMob earnings", icon: Megaphone, requiredRole: "admin", disabled: false },
+      { href: "/dashboard/ambassadors", label: "Ambassadors", icon: Handshake, requiredRole: "admin", disabled: false },
     ],
   },
   {
@@ -187,6 +194,7 @@ const adminNavGroups: NavGroup[] = [
       { href: "/dashboard/career-milestones", label: "Career milestones", icon: Target, requiredRole: "admin", disabled: false },
       { href: "/dashboard/application-templates", label: "Apply templates", icon: ClipboardList, requiredRole: "admin", disabled: false },
       { href: "/dashboard/admin-messages", label: "Broadcasts", icon: MessagesSquare, requiredRole: "admin", disabled: false },
+      { href: "/dashboard/user-notifications", label: "User notifications", icon: Bell, requiredRole: "admin", disabled: false },
       { href: "/dashboard/admin-email", label: "Email", icon: Mail, requiredRole: "admin", disabled: false },
       { href: "/dashboard/pdf-coordinate-tool", label: "PDF coordinates", icon: Crosshair, requiredRole: "admin", disabled: false },
     ],
@@ -203,6 +211,7 @@ const adminNavGroups: NavGroup[] = [
     title: "Account",
     items: [
       { href: "/dashboard/profile", label: "Account", icon: User, disabled: false },
+      { href: "/dashboard/ambassador", label: "Ambassador", icon: Handshake, disabled: false, ambassadorOnly: true },
       { href: "/dashboard/settings", label: "Settings", icon: Settings, disabled: false },
       { href: "/dashboard/privacy", label: "Data & privacy", icon: Shield, disabled: false },
     ],
@@ -227,6 +236,18 @@ const navGroups: NavGroup[] = [
     ]
   },
   {
+    title: "Voyages",
+    hideForRoles: ['admin'],
+    items: [
+      { href: "/dashboard/passages-map", label: "Passages map", icon: Compass, disabled: false, hideForRoles: ['admin'], featureFlag: 'passages_map' },
+      { href: "/dashboard/passage-logbook", label: "Passage log", icon: BookOpen, disabled: false, featureFlag: 'passage_logbook' },
+      { href: "/dashboard/bridge-watch-log", label: "Bridge watch", icon: Navigation, disabled: false, hideForRoles: ['vessel'], featureFlag: 'bridge_watch_log' },
+      { href: "/dashboard/watch-schedule", label: "Nav Watch", icon: Clock, requiredRole: "vessel", disabled: false, hideForRoles: ['captain'], featureFlag: 'watch_schedule' },
+      { href: "/dashboard/visa-tracker", label: "Visa tracker", icon: Globe, disabled: false, hideForRoles: ['vessel', 'admin'], featureFlag: 'visa_tracker' },
+      { href: "/dashboard/ais-import", label: "AIS history", icon: Database, disabled: false, featureFlag: 'ais_history_import' },
+    ]
+  },
+  {
     title: "Sea time",
     hideForRoles: ['admin'],
     items: [
@@ -234,18 +255,6 @@ const navGroups: NavGroup[] = [
       { href: "/dashboard/calendar", label: "Calendar", icon: Calendar, disabled: false },
       { href: "/dashboard/sea-time-request", label: "Request access", icon: Send, disabled: false, hideForRoles: ['vessel'], featureFlag: 'sea_time_request' },
       { href: "/dashboard/export", label: "Export reports", icon: Download, disabled: false, featureFlag: 'export_reports' },
-    ]
-  },
-  {
-    title: "Voyages",
-    hideForRoles: ['admin'],
-    items: [
-      { href: "/dashboard/passage-logbook", label: "Passage log", icon: BookOpen, disabled: false, featureFlag: 'passage_logbook' },
-      { href: "/dashboard/passages-map", label: "Passage tracks", icon: Route, disabled: false, hideForRoles: ['admin'], featureFlag: 'passages_map' },
-      { href: "/dashboard/bridge-watch-log", label: "Bridge watch", icon: Navigation, disabled: false, hideForRoles: ['vessel'], featureFlag: 'bridge_watch_log' },
-      { href: "/dashboard/watch-schedule", label: "Nav Watch", icon: Clock, requiredRole: "vessel", disabled: false, hideForRoles: ['captain'], featureFlag: 'watch_schedule' },
-      { href: "/dashboard/visa-tracker", label: "Visa tracker", icon: Globe, disabled: false, hideForRoles: ['vessel', 'admin'], featureFlag: 'visa_tracker' },
-      { href: "/dashboard/ais-import", label: "AIS history", icon: Database, disabled: false, featureFlag: 'ais_history_import' },
     ]
   },
   {
@@ -286,6 +295,7 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/dashboard/profile", label: "Profile", icon: User, disabled: false, hideForRoles: ['vessel'] },
       { href: "/dashboard/profile", label: "Vessel profile", icon: Ship, disabled: false, requiredRole: "vessel", hideForRoles: ['captain'] },
+      { href: "/dashboard/ambassador", label: "Ambassador", icon: Handshake, disabled: false, ambassadorOnly: true, hideForRoles: ['vessel'] },
       { href: "/dashboard/vessel-roles", label: "Team accounts", icon: UserCog, requiredRole: "vessel", disabled: false, hideForRoles: ['captain'], featureFlag: 'vessel_team_accounts' },
       { href: "/dashboard/settings/signature", label: "Signature", icon: PenTool, requiredRole: "captain", disabled: false, hideForRoles: ['vessel'] },
       { href: "/dashboard/settings", label: "Settings", icon: Settings, disabled: false },
@@ -302,6 +312,8 @@ const navGroups: NavGroup[] = [
       { href: "/dashboard/partner-codes", label: "Partner codes", icon: TicketPercent, requiredRole: "admin", disabled: false },
       { href: "/dashboard/vessel-subscriptions", label: "Vessel plans", icon: Ship, requiredRole: "admin", disabled: false },
       { href: "/dashboard/ad-revenue-tracking", label: "Ads tracking", icon: Megaphone, requiredRole: "admin", disabled: false },
+      { href: "/dashboard/admob-earnings", label: "AdMob earnings", icon: Megaphone, requiredRole: "admin", disabled: false },
+      { href: "/dashboard/ambassadors", label: "Ambassadors", icon: Handshake, requiredRole: "admin", disabled: false },
     ]
   },
   {
@@ -323,6 +335,7 @@ const navGroups: NavGroup[] = [
       { href: "/dashboard/application-templates", label: "Apply templates", icon: ClipboardList, requiredRole: "admin", disabled: false },
       { href: "/dashboard/career-milestones", label: "Career milestones", icon: Award, requiredRole: "admin", disabled: false },
       { href: "/dashboard/admin-messages", label: "Broadcasts", icon: MessagesSquare, requiredRole: "admin", disabled: false },
+      { href: "/dashboard/user-notifications", label: "User notifications", icon: Bell, requiredRole: "admin", disabled: false },
       { href: "/dashboard/admin-email", label: "Email", icon: Mail, requiredRole: "admin", disabled: false },
       { href: "/dashboard/pdf-coordinate-tool", label: "PDF coordinates", icon: Crosshair, requiredRole: "admin", disabled: false },
     ]
@@ -380,6 +393,7 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
   const [inboxSentCount, setInboxSentCount] = React.useState<number>(0)
   const [feedbackCount, setFeedbackCount] = React.useState<number>(0)
   const [requestsCount, setRequestsCount] = React.useState<number>(0)
+  const [isAmbassador, setIsAmbassador] = React.useState(false)
 
   // Create admin-specific navGroups with updated Vessel Management and Account sections
   const isAdmin = userProfile?.role === 'admin'
@@ -412,16 +426,46 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
     return isVesselLinkedAccount(userProfile);
   }, [userProfile]);
 
+  React.useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      if (!user?.id || !session?.access_token) {
+        if (!cancelled) setIsAmbassador(false);
+        return;
+      }
+      try {
+        const res = await fetch('/api/ambassador/me', {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+          cache: 'no-store',
+        });
+        const body = (await res.json().catch(() => ({}))) as { isAmbassador?: boolean };
+        if (!cancelled) setIsAmbassador(Boolean(body.isAmbassador));
+      } catch {
+        if (!cancelled) setIsAmbassador(false);
+      }
+    };
+    void check();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, session?.access_token]);
+
   const restrictedAllowedHrefs = React.useMemo(() => {
-    if (isVesselLinked) return new Set(vesselLinkedAllowedHrefs(userProfile));
+    if (isVesselLinked) {
+      const set = new Set(vesselLinkedAllowedHrefs(userProfile));
+      if (isAmbassador) set.add('/dashboard/ambassador');
+      return set;
+    }
     if (isCrewNavRestricted && userProfile) {
-      return resolveCrewRestrictedAllowedHrefs({
+      const set = resolveCrewRestrictedAllowedHrefs({
         profile: userProfile,
         vesselContext,
         enabledMap: flags,
         tierAccess,
         isAdmin: isFeatureAdmin,
       });
+      if (isAmbassador) set.add('/dashboard/ambassador');
+      return set;
     }
     return null;
   }, [
@@ -432,6 +476,7 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
     flags,
     tierAccess,
     isFeatureAdmin,
+    isAmbassador,
   ]);
 
   // Check if user has premium/pro subscription for visa tracker access
@@ -521,6 +566,8 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
   }, [userProfile]);
 
   const shouldShowNavItem = React.useCallback((item: NavItem): boolean => {
+    if (item.ambassadorOnly && !isAmbassador) return false;
+
     if (item.requiredRole) {
       const userRole = userProfile?.role;
       if (!userRole) return false;
@@ -609,6 +656,7 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
     restrictedAllowedHrefs,
     isOfficer,
     requestsCount,
+    isAmbassador,
   ]);
   
   // Use admin navGroups for admin, regular navGroups for others
@@ -1098,16 +1146,16 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
           : null),
       }}
     >
-      <SidebarHeader className="border-b border-sidebar-border/80 px-2 py-3">
+      <SidebarHeader className="border-b border-sidebar-border/70 px-2.5 py-3">
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
               size="lg"
               asChild
-              className="h-11 rounded-xl hover:bg-sidebar-accent/60 data-[active=true]:shadow-none"
+              className="h-11 rounded-md hover:bg-sidebar-accent/50 data-[active=true]:shadow-none"
             >
               <Link href="/dashboard">
-                <div className="flex aspect-square size-8 shrink-0 items-center justify-center text-sidebar-foreground">
+                <div className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-md text-sidebar-foreground">
                   <svg 
                     version="1.1" 
                     viewBox="0 0 2048 1670" 
@@ -1121,18 +1169,15 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
                   </svg>
                 </div>
                 <div className="grid flex-1 text-left leading-tight">
-                  <span className="truncate text-sm font-semibold tracking-tight">SeaJourney</span>
-                  <span className="truncate text-[11px] text-sidebar-foreground/50">
-                    {accountTypeLabel(userProfile?.role)} workspace
-                  </span>
+                  <span className="truncate text-sm font-bold tracking-tight">SeaJourney</span>
                 </div>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
-      <SidebarContent className="px-1 py-2">
-        {displayNavGroups.map((group) => {
+      <SidebarContent className="gap-0 px-1.5 py-2">
+        {displayNavGroups.map((group, groupIndex) => {
           // Hide entire group if user role matches hideForRoles
           const userRole = userProfile?.role?.toLowerCase() || '';
           
@@ -1153,7 +1198,13 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
           // For vessel accounts, show "Vessel" as the Account section heading
           const groupLabel = (group.title === "Account" && userProfile?.role === "vessel") ? "Vessel" : group.title;
           return (
-          <SidebarGroup key={group.title} className="py-1">
+          <SidebarGroup
+            key={group.title}
+            className={cn(
+              'py-1.5',
+              groupIndex > 0 && 'mt-0.5 border-t border-sidebar-border/40 pt-2.5',
+            )}
+          >
             <SidebarGroupLabel>
               {groupLabel}
             </SidebarGroupLabel>
@@ -1228,7 +1279,7 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
                   const iconPresentation = navIconPresentation(groupLabel, {
                     isActive,
                     isLocked: isNavLocked,
-                    coloredByGroup: isAdmin,
+                    coloredByGroup: true,
                   });
                   
                   return (
@@ -1257,7 +1308,7 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
                               <p className="font-semibold">{item.label}</p>
                               <p className="text-xs text-muted-foreground">
                                 {passagesMapNavLocked
-                                  ? 'The Passages Map is a Crew Professional feature. Upgrade to plot every passage across all your vessels on an interactive world map.'
+                                  ? 'Passages map is a flagship Voyages feature. Upgrade to plot every AIS passage across your vessels on an interactive world chart.'
                                   : passageNavLocked
                                     ? 'Passage Log is available on Crew Premium and Professional plans, or with an active vessel subscription.'
                                     : vesselPremiumNavLocked
@@ -1327,17 +1378,17 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
         )
         })}
       </SidebarContent>
-      <SidebarFooter className="border-t border-sidebar-border/80 p-2">
+      <SidebarFooter className="border-t border-sidebar-border/70 p-2.5">
         <SidebarMenu>
           <SidebarMenuItem>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <SidebarMenuButton
                   size="lg"
-                  className="h-12 rounded-xl data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground data-[active=true]:shadow-none"
+                  className="h-11 rounded-md data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground data-[active=true]:shadow-none"
                 >
-                  <Avatar className="h-8 w-8 rounded-lg ring-1 ring-white/10">
-                    <AvatarFallback className="rounded-lg bg-sky-500/20 text-sky-100">
+                  <Avatar className="h-8 w-8 rounded-md ring-1 ring-sidebar-border/80">
+                    <AvatarFallback className="rounded-md bg-sky-500/20 text-sky-100">
                       {getAvatarInitials()}
                     </AvatarFallback>
                   </Avatar>
@@ -1345,11 +1396,11 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
                     <span className="truncate font-medium">
                       {displayUsername}
                     </span>
-                    <span className="truncate text-[11px] text-sidebar-foreground/50">
+                    <span className="truncate text-[11px] text-sidebar-foreground/45">
                       {accountTypeLabel(userProfile?.role)} account
                     </span>
                   </div>
-                  <ChevronsUpDown className="ml-auto size-4 text-sidebar-foreground/40" />
+                  <ChevronsUpDown className="ml-auto size-4 text-sidebar-foreground/35" />
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent

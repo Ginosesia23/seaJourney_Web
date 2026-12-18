@@ -84,6 +84,20 @@ export function ModeBadge({ mode }: { mode: string | null }) {
   return <Pill tone={tone}>{humanizeToken(mode)}</Pill>;
 }
 
+const STATE_TONE: Record<string, StudioTone> = {
+  underway: 'sky',
+  'at-anchor': 'emerald',
+  moored: 'emerald',
+  'in-port': 'muted',
+  'in-yard': 'muted',
+  'on-leave': 'amber',
+};
+
+export function StateBadge({ state }: { state: string | null | undefined }) {
+  if (!state) return <span className="text-xs text-muted-foreground">—</span>;
+  return <Pill tone={STATE_TONE[state] ?? 'muted'}>{humanizeToken(state)}</Pill>;
+}
+
 const HEALTH: Record<AisMonitorHealthStatus, { label: string; tone: StudioTone; help: string }> = {
   healthy: { label: 'Healthy', tone: 'emerald', help: 'Provider requests are succeeding and the scheduler is running.' },
   degraded: { label: 'Degraded', tone: 'amber', help: 'One or more warnings are active — see Alerts.' },

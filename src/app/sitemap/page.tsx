@@ -54,6 +54,7 @@ const SITEMAP_SECTIONS: SitemapSection[] = [
       { href: '/offers', label: 'Plans & pricing', description: 'Crew and vessel subscription plans' },
       { href: '/roadmap', label: 'Roadmap', description: 'Shipped, in progress, and planned work' },
       { href: '/request-demo', label: 'Request a demo', description: 'Talk to us about SeaJourney for your fleet' },
+      { href: '/partners', label: 'Partner program', description: 'Apply to earn a commission for referrals' },
       { href: '/faq', label: 'FAQ', description: 'Common questions about the platform' },
       { href: '/shop', label: 'Shop', description: 'SeaJourney merch and storefront' },
       { href: '/sitemap', label: 'Sitemap', description: 'This page' },

@@ -115,4 +115,14 @@ const nowMs = Date.parse('2026-09-16T10:00:00.000Z');
   assert(onLeave.carryOnLeaveForward, 'tracker/leave period should fill today as on-leave');
 }
 
+// Scenario 7 — default onboard=false must NOT be modeled as forceOnLeave
+// (callers must only set forceOnLeaveFromTracker when override/leave exists).
+{
+  const notForced = crewAisSeaServiceEligibilityFromFacts({
+    dailyState: null,
+    forceOnLeaveFromTracker: false,
+  });
+  assert(notForced.eligible, 'unset day with no force leave stays AIS-eligible');
+}
+
 console.log('crew-ais-eligibility.selftest: all scenarios passed');

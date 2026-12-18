@@ -15,6 +15,7 @@ import type {
   AisProviderRequestMeta,
   AisRequestAuditContext,
 } from '@/lib/ais/fetch-audit-shared';
+import { resolveDatalasticCreditsUsed } from '@/lib/datalastic/request-cost';
 
 const DATALASTIC_BASE = 'https://api.datalastic.com/api/v0';
 
@@ -166,6 +167,7 @@ async function datalasticGet<TBody>(opts: {
     httpStatus: number | null,
     success: boolean,
     errorMessage: string | null,
+    headers: Headers | null,
   ): AisProviderRequestMeta => {
     const endMs = Date.now();
     return {
@@ -177,7 +179,11 @@ async function datalasticGet<TBody>(opts: {
       success,
       errorMessage,
       mmsi: opts.mmsi,
-      providerCreditsUsed: null,
+      providerCreditsUsed: resolveDatalasticCreditsUsed({
+        headers,
+        endpoint: opts.endpoint,
+        success,
+      }),
     };
   };
 
@@ -190,13 +196,16 @@ async function datalasticGet<TBody>(opts: {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Network error';
-    await finishAudit(buildMeta(null, false, message), opts.audit);
+    await finishAudit(buildMeta(null, false, message, null), opts.audit);
     throw err;
   }
 
   const body = (await res.json().catch(() => ({}))) as TBody;
   const failure = opts.validate(res, body);
-  await finishAudit(buildMeta(res.status, !failure, failure?.message ?? null), opts.audit);
+  await finishAudit(
+    buildMeta(res.status, !failure, failure?.message ?? null, res.headers),
+    opts.audit,
+  );
   if (failure) throw new DatalasticApiError(failure.message, failure.status);
   return body;
 }

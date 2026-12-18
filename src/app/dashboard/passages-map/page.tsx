@@ -65,6 +65,7 @@ import { useDoc } from '@/supabase/database';
 import { useCrewVesselFeatureBoost } from '@/contexts/crew-vessel-feature-boost-context';
 import { isVesselLinkedFeatureGranted } from '@/lib/vessel-linked-features';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
+import { hasPassagesMapAccess } from '@/supabase/database/subscription-helpers';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -583,7 +584,9 @@ export default function PassagesMapPage() {
     useFeatureFlags();
   const { boost: vesselBoost } = useCrewVesselFeatureBoost();
 
-  const canAccess = isFeatureEnabled('passages_map');
+  const featureOn = isFeatureEnabled('passages_map');
+  const tierAccess = hasPassagesMapAccess(userProfile, vesselBoost);
+  const canAccess = featureOn && tierAccess;
   const isVesselAccount = React.useMemo(() => {
     const role = (
       (userProfile as { role?: string } | null)?.role ||
@@ -1358,11 +1361,16 @@ export default function PassagesMapPage() {
     logbookMissingCount > 0 &&
     (tracks?.totals.passageCount ?? 0) > 0;
 
-  if (isUserLoading || isProfileLoading || isFlagsLoading || !canAccess) {
+  if (isUserLoading || isProfileLoading || isFlagsLoading) {
+    return <PassagesMapBootScreen />;
+  }
+
+  if (!featureOn || !tierAccess) {
     return (
-      <div className="flex h-full w-full items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
+      <PassagesMapAccessGate
+        featureDisabled={!featureOn}
+        isVesselAccount={isVesselAccount}
+      />
     );
   }
 
@@ -5394,39 +5402,49 @@ function PassagesLegendOverlay({
           collapsed ? 'max-h-none' : 'max-h-full',
         )}
       >
-        {/* Header — title + collapse only */}
+        {/* Header — flagship title + collapse */}
         <div
           className={cn(
-            'flex items-center justify-between gap-2 px-3 py-2.5',
+            'relative overflow-hidden px-3.5 py-3',
             !collapsed && 'border-b border-white/10',
           )}
         >
-          <div className="min-w-0">
-            <h1 className="truncate text-[15px] font-semibold tracking-tight text-white">
-              Passage Tracks
-            </h1>
-            <p className="truncate text-[10px] text-white/45">
-              {view.mode === 'all'
-                ? 'All cached passages'
-                : monthLabelTitleCase(view.month)}
-              {selectedPassage ? ' · scrubbing' : ''}
-            </p>
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(56,189,248,0.16),transparent_55%)]"
+          />
+          <div className="relative flex items-start justify-between gap-2">
+            <div className="min-w-0 space-y-1">
+              <p className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.16em] text-sky-300/80">
+                <Compass className="h-3 w-3" />
+                Voyages
+              </p>
+              <h1 className="truncate text-base font-semibold tracking-tight text-white">
+                Passages map
+              </h1>
+              <p className="truncate text-[11px] text-white/50">
+                {view.mode === 'all'
+                  ? 'All-time AIS career tracks'
+                  : monthLabelTitleCase(view.month)}
+                {selectedPassage ? ' · scrubbing route' : ''}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 shrink-0 text-white/60 hover:bg-white/10 hover:text-white"
+              onClick={onToggleCollapsed}
+              title={collapsed ? 'Expand panel (])' : 'Collapse panel ([)'}
+              aria-expanded={!collapsed}
+            >
+              {collapsed ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronUp className="h-4 w-4" />
+              )}
+            </Button>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 shrink-0 text-white/60 hover:bg-white/10 hover:text-white"
-            onClick={onToggleCollapsed}
-            title={collapsed ? 'Expand panel (])' : 'Collapse panel ([)'}
-            aria-expanded={!collapsed}
-          >
-            {collapsed ? (
-              <ChevronDown className="h-4 w-4" />
-            ) : (
-              <ChevronUp className="h-4 w-4" />
-            )}
-          </Button>
         </div>
 
         {!collapsed && (
@@ -5518,31 +5536,32 @@ function PassagesLegendOverlay({
         />
 
         {totals && (
-          <div className="flex items-center gap-3 border-b border-white/10 px-3 py-2 text-[11px] text-white/55">
-            <span>
-              <span className="font-semibold tabular-nums text-white">
+          <div className="grid grid-cols-3 gap-px border-b border-white/10 bg-white/10">
+            <div className="bg-slate-950/90 px-3 py-2.5">
+              <p className="text-[10px] uppercase tracking-[0.12em] text-white/40">
+                Passages
+              </p>
+              <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
                 {totals.passageCount.toLocaleString()}
-              </span>{' '}
-              passages
-            </span>
-            <span className="text-white/20">·</span>
-            <span>
-              <span className="font-semibold tabular-nums text-white">
+              </p>
+            </div>
+            <div className="bg-slate-950/90 px-3 py-2.5">
+              <p className="text-[10px] uppercase tracking-[0.12em] text-white/40">
+                Distance
+              </p>
+              <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
                 {Math.round(totals.totalDistanceNm).toLocaleString()}
-              </span>{' '}
-              NM
-            </span>
-            {tripStats.portsVisited > 0 && (
-              <>
-                <span className="text-white/20">·</span>
-                <span>
-                  <span className="font-semibold tabular-nums text-white">
-                    {tripStats.portsVisited}
-                  </span>{' '}
-                  ports
-                </span>
-              </>
-            )}
+                <span className="ml-1 text-[10px] font-medium text-white/40">NM</span>
+              </p>
+            </div>
+            <div className="bg-slate-950/90 px-3 py-2.5">
+              <p className="text-[10px] uppercase tracking-[0.12em] text-white/40">
+                Ports
+              </p>
+              <p className="mt-0.5 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
+                {tripStats.portsVisited > 0 ? tripStats.portsVisited : '—'}
+              </p>
+            </div>
           </div>
         )}
 
@@ -5574,9 +5593,16 @@ function PassagesLegendOverlay({
         {/* Body */}
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {isLoading && !tracks && (
-            <div className="flex flex-1 items-center justify-center p-8 text-sm text-white/60">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              Fetching AIS history…
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full border border-sky-400/25 bg-sky-400/10">
+                <Loader2 className="h-4 w-4 animate-spin text-sky-300" />
+              </div>
+              <div>
+                <p className="text-sm font-medium text-white">Fetching AIS history</p>
+                <p className="mt-0.5 text-[11px] text-white/45">
+                  Building your passage chart…
+                </p>
+              </div>
             </div>
           )}
 
@@ -6081,7 +6107,7 @@ function StyleSwitcher({
               boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.15)',
             }}
           />
-          <ActiveIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+          <ActiveIcon className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate text-[11px] font-medium tracking-wide">
             {active.label}
           </span>
@@ -6121,9 +6147,7 @@ function StyleSwitcher({
                   boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.15)',
                 }}
               />
-              <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span className="min-w-0 flex-1">
-                <span className="block text-[12px] font-medium leading-tight">
+              <Icon className="h-3.5 w-3.5 shrink-0" />
                   {cfg.label}
                 </span>
                 <span className="block text-[10px] leading-tight text-white/40">
@@ -6427,23 +6451,108 @@ function EmptyState({ message }: { message?: string }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
       <div className="flex h-12 w-12 items-center justify-center rounded-full border border-white/10 bg-white/5">
-        <MapPin className="h-6 w-6 text-white/60" />
+    <div className="flex flex-1 flex-col items-center justify-center gap-5 px-6 py-10 text-center">
+      <div className="relative">
+        <div
+          aria-hidden
+          className="absolute inset-0 rounded-full bg-sky-400/20 blur-xl"
+        />
+        <div className="relative flex h-14 w-14 items-center justify-center rounded-full border border-sky-400/25 bg-sky-400/10">
+          <Compass className="h-6 w-6 text-sky-300" />
+        </div>
       </div>
-      <div>
-        <p className="text-sm font-medium text-white">
-          No passages this month
+      <div className="space-y-1.5">
+        <p className="text-sm font-semibold tracking-tight text-white">
+          No passages plotted yet
         </p>
-        <p className="mt-1 text-xs text-white/50">
+        <p className="mx-auto max-w-[220px] text-xs leading-relaxed text-white/50">
           {message ??
-            "You haven't been underway this month yet. Passages appear here as soon as your vessel starts moving."}
+            'Underway days show up here as AIS tracks. Switch month, or open Daily log to confirm tracking.'}
         </p>
       </div>
       <Link
         href="/dashboard/current"
-        className="text-xs font-medium text-sky-400 hover:text-sky-300"
+        className="inline-flex h-8 items-center rounded-md border border-white/10 bg-white/5 px-3 text-xs font-medium text-sky-200 transition hover:bg-white/10 hover:text-white"
       >
-        Go to Current Service →
+        Open daily log
       </Link>
     </div>
   );
+}
+
+function PassagesMapBootScreen() {
+  return (
+    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#070e1a]">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.14),transparent_55%)]"
+      />
+      <div className="relative flex flex-col items-center gap-4 text-center">
+        <div className="flex h-14 w-14 items-center justify-center rounded-full border border-sky-400/30 bg-sky-400/10">
+          <Compass className="h-6 w-6 animate-[spin_3s_linear_infinite] text-sky-300" />
+        </div>
+        <div className="space-y-1">
+          <p className="text-sm font-semibold tracking-tight text-white">
+            Charting your passages
+          </p>
+          <p className="text-xs text-white/45">Loading AIS career tracks…</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PassagesMapAccessGate({
+  featureDisabled,
+  isVesselAccount,
+}: {
+  featureDisabled: boolean;
+  isVesselAccount: boolean;
+}) {
+  const router = useRouter();
+  const plansLabel = isVesselAccount
+    ? 'Vessel Premium and above'
+    : 'Crew Professional (and Premium during preview)';
+
+  return (
+    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#070e1a] px-6">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(56,189,248,0.18),transparent_50%),radial-gradient(ellipse_at_bottom_right,rgba(14,165,233,0.08),transparent_45%)]"
+      />
+      <div className="relative w-full max-w-md overflow-hidden rounded-2xl border border-white/10 bg-slate-950/80 p-6 shadow-2xl shadow-black/50 backdrop-blur-xl sm:p-8">
+        <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-sky-400/25 bg-sky-400/10">
+          <Compass className="h-5 w-5 text-sky-300" />
+        </div>
+        <p className="mt-5 text-[10px] font-medium uppercase tracking-[0.16em] text-sky-300/80">
+          Flagship voyages
+        </p>
+        <h1 className="mt-1 text-xl font-semibold tracking-tight text-white">
+          Passages map
+        </h1>
+        <p className="mt-2 text-sm leading-relaxed text-white/55">
+          {featureDisabled
+            ? 'This feature is temporarily unavailable on your workspace.'
+            : `Plot every AIS passage across your vessels on an interactive world chart. Available on ${plansLabel}.`}
+        </p>
+        <div className="mt-6 flex flex-wrap gap-2">
+          {!featureDisabled ? (
+            <Button
+              type="button"
+              className="h-9 rounded-md"
+              onClick={() => router.push('/dashboard/subscription')}
+            >
+              View plans
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            className="h-9 rounded-md border-white/15 bg-transparent text-white hover:bg-white/10 hover:text-white"
+            onClick={() => router.push('/dashboard')}
+          >
+            Back to home
+          </Button>
+        </div>
+      </div>
 }

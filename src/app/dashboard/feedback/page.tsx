@@ -1,83 +1,174 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage, FormDescription } from '@/components/ui/form';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { format } from 'date-fns';
+import {
+  AlertCircle,
+  Bug,
+  CheckCircle2,
+  Clock,
+  HelpCircle,
+  Loader2,
+  MessageSquare,
+  Send,
+  Sparkles,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+
+import { FeedbackThreadChat } from '@/components/dashboard/feedback-thread-chat';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  Form,
+  FormControl,
+  FormDescription,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@/components/ui/form';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
-import { useUser, useSupabase } from '@/supabase';
-import { useDoc } from '@/supabase/database';
-import { createFeedback, getUserFeedback, getAllFeedback, updateFeedback, markFeedbackResponseAsRead, deleteFeedback, type Feedback, type FeedbackType, type FeedbackStatus } from '@/supabase/database/queries';
-import { Loader2, MessageSquare, Bug, Sparkles, HelpCircle, CheckCircle2, Clock, XCircle, AlertCircle, Send, Trash2 } from 'lucide-react';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
-import { format } from 'date-fns';
 import type { UserProfile } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { useUser, useSupabase } from '@/supabase';
+import { useDoc } from '@/supabase/database';
+import {
+  createFeedback,
+  deleteFeedback,
+  getAllFeedback,
+  getUserFeedback,
+  markFeedbackResponseAsRead,
+  updateFeedback,
+  type Feedback,
+  type FeedbackStatus,
+  type FeedbackType,
+} from '@/supabase/database/queries';
 
 const feedbackSchema = z.object({
   type: z.enum(['bug', 'feature', 'other'], {
     required_error: 'Please select a feedback type.',
   }),
-  subject: z.string().min(3, { message: 'Subject must be at least 3 characters long.' }).max(200, { message: 'Subject must be less than 200 characters.' }),
-  message: z.string().min(10, { message: 'Message must be at least 10 characters long.' }).max(5000, { message: 'Message must be less than 5000 characters.' }),
+  subject: z
+    .string()
+    .min(3, { message: 'Subject must be at least 3 characters long.' })
+    .max(200, { message: 'Subject must be less than 200 characters.' }),
+  message: z
+    .string()
+    .min(10, { message: 'Message must be at least 10 characters long.' })
+    .max(5000, { message: 'Message must be less than 5000 characters.' }),
 });
 
 type FeedbackFormValues = z.infer<typeof feedbackSchema>;
 
-const feedbackTypeLabels: Record<FeedbackType, { label: string; icon: React.ComponentType<any>; color: string }> = {
-  bug: { label: 'Bug Report', icon: Bug, color: 'destructive' },
-  feature: { label: 'Feature Request', icon: Sparkles, color: 'default' },
-  other: { label: 'Other', icon: HelpCircle, color: 'secondary' },
+const feedbackTypeLabels: Record<
+  FeedbackType,
+  { label: string; icon: React.ComponentType<{ className?: string }> }
+> = {
+  bug: { label: 'Bug', icon: Bug },
+  feature: { label: 'Feature', icon: Sparkles },
+  other: { label: 'Other', icon: HelpCircle },
 };
 
-const statusLabels: Record<FeedbackStatus, { label: string; icon: React.ComponentType<any>; color: string }> = {
-  open: { label: 'Open', icon: Clock, color: 'default' },
-  in_progress: { label: 'In Progress', icon: AlertCircle, color: 'default' },
-  resolved: { label: 'Resolved', icon: CheckCircle2, color: 'default' },
-  closed: { label: 'Closed', icon: XCircle, color: 'secondary' },
+const statusLabels: Record<
+  FeedbackStatus,
+  { label: string; icon: React.ComponentType<{ className?: string }> }
+> = {
+  open: { label: 'Open', icon: Clock },
+  in_progress: { label: 'In progress', icon: AlertCircle },
+  resolved: { label: 'Resolved', icon: CheckCircle2 },
+  closed: { label: 'Closed', icon: XCircle },
 };
+
+function displayPersonName(
+  person?: {
+    first_name?: string | null;
+    last_name?: string | null;
+    username?: string | null;
+    email?: string;
+  } | null,
+  fallback = 'Unknown',
+) {
+  if (!person) return fallback;
+  return (
+    [person.first_name, person.last_name].filter(Boolean).join(' ').trim() ||
+    person.username ||
+    person.email ||
+    fallback
+  );
+}
 
 export default function FeedbackPage() {
   const { user } = useUser();
   const { supabase } = useSupabase();
   const { toast } = useToast();
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [userFeedback, setUserFeedback] = useState<Feedback[]>([]);
   const [allFeedback, setAllFeedback] = useState<Feedback[]>([]);
   const [isLoadingFeedback, setIsLoadingFeedback] = useState(true);
-  const [selectedFeedback, setSelectedFeedback] = useState<Feedback | null>(null);
-  const [isResponseDialogOpen, setIsResponseDialogOpen] = useState(false);
-  const [adminResponse, setAdminResponse] = useState('');
-  const [isUpdatingFeedback, setIsUpdatingFeedback] = useState(false);
-  const [isMarkingAsRead, setIsMarkingAsRead] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<FeedbackStatus | 'all'>('all');
   const [typeFilter, setTypeFilter] = useState<FeedbackType | 'all'>('all');
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [isDeletingFeedback, setIsDeletingFeedback] = useState(false);
-  // Admin: send message to user
-  const [messageToUserId, setMessageToUserId] = useState<string>('');
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+
+  const [messageToUserId, setMessageToUserId] = useState('');
   const [messageToUserSubject, setMessageToUserSubject] = useState('');
   const [messageToUserMessage, setMessageToUserMessage] = useState('');
   const [isSendingMessage, setIsSendingMessage] = useState(false);
   const [isNewMessageDialogOpen, setIsNewMessageDialogOpen] = useState(false);
-  const [usersList, setUsersList] = useState<Array<{ id: string; email: string; first_name?: string | null; last_name?: string | null; username?: string | null }>>([]);
+  const [usersList, setUsersList] = useState<
+    Array<{
+      id: string;
+      email: string;
+      first_name?: string | null;
+      last_name?: string | null;
+      username?: string | null;
+    }>
+  >([]);
 
-  // Fetch user profile to check if admin
   const { data: userProfileRaw } = useDoc<UserProfile>('users', user?.id);
   const userProfile = useMemo(() => {
     if (!userProfileRaw) return null;
     return {
       ...userProfileRaw,
-      role: (userProfileRaw as any).role || userProfileRaw.role || 'crew',
+      role:
+        (userProfileRaw as { role?: string }).role ||
+        userProfileRaw.role ||
+        'crew',
     } as UserProfile;
   }, [userProfileRaw]);
 
@@ -92,9 +183,19 @@ export default function FeedbackPage() {
     },
   });
 
-  // Fetch feedback (admin: fetch all once for counts + client-side filter; non-admin: fetch own only)
-  useEffect(() => {
+  const refreshFeedback = async (asAdmin = isAdmin) => {
     if (!user?.id) return;
+    if (asAdmin) {
+      const feedback = await getAllFeedback(supabase);
+      setAllFeedback(feedback);
+    } else {
+      const feedback = await getUserFeedback(supabase, user.id);
+      setUserFeedback(feedback);
+    }
+  };
+
+  useEffect(() => {
+    if (!user?.id || userProfile == null) return;
 
     const fetchFeedback = async () => {
       setIsLoadingFeedback(true);
@@ -118,10 +219,9 @@ export default function FeedbackPage() {
       }
     };
 
-    fetchFeedback();
-  }, [user?.id, supabase, isAdmin, toast]);
+    void fetchFeedback();
+  }, [user?.id, userProfile, supabase, isAdmin, toast]);
 
-  // Admin: fetch users for "Send message to user"
   useEffect(() => {
     if (!isAdmin || !supabase) return;
     const fetchUsers = async () => {
@@ -136,8 +236,83 @@ export default function FeedbackPage() {
         console.error('[FEEDBACK] Error fetching users:', err);
       }
     };
-    fetchUsers();
+    void fetchUsers();
   }, [isAdmin, supabase]);
+
+  const statusCounts = useMemo(() => {
+    if (!isAdmin) return { all: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 };
+    const list =
+      typeFilter === 'all'
+        ? allFeedback
+        : allFeedback.filter((f) => f.type === typeFilter);
+    return {
+      all: list.length,
+      open: list.filter((f) => f.status === 'open').length,
+      in_progress: list.filter((f) => f.status === 'in_progress').length,
+      resolved: list.filter((f) => f.status === 'resolved').length,
+      closed: list.filter((f) => f.status === 'closed').length,
+    };
+  }, [isAdmin, allFeedback, typeFilter]);
+
+  const typeCounts = useMemo(() => {
+    if (!isAdmin) return { all: 0, bug: 0, feature: 0, other: 0 };
+    const list =
+      statusFilter === 'all'
+        ? allFeedback
+        : allFeedback.filter((f) => f.status === statusFilter);
+    return {
+      all: list.length,
+      bug: list.filter((f) => f.type === 'bug').length,
+      feature: list.filter((f) => f.type === 'feature').length,
+      other: list.filter((f) => f.type === 'other').length,
+    };
+  }, [isAdmin, allFeedback, statusFilter]);
+
+  const displayFeedback = useMemo(() => {
+    if (!isAdmin) return userFeedback;
+    let list = allFeedback;
+    if (statusFilter !== 'all') list = list.filter((f) => f.status === statusFilter);
+    if (typeFilter !== 'all') list = list.filter((f) => f.type === typeFilter);
+    return list;
+  }, [isAdmin, allFeedback, userFeedback, statusFilter, typeFilter]);
+
+  const selectedFeedback =
+    displayFeedback.find((f) => f.id === selectedId) ||
+    [...allFeedback, ...userFeedback].find((f) => f.id === selectedId) ||
+    null;
+
+  useEffect(() => {
+    if (displayFeedback.length === 0) {
+      setSelectedId(null);
+      return;
+    }
+    if (!selectedId || !displayFeedback.some((f) => f.id === selectedId)) {
+      setSelectedId(displayFeedback[0].id);
+    }
+  }, [displayFeedback, selectedId]);
+
+  // Mark unread admin replies as read when a user opens the thread
+  useEffect(() => {
+    if (!selectedFeedback || isAdmin || !user?.id) return;
+    if (!selectedFeedback.adminResponse || selectedFeedback.adminResponseReadAt) {
+      return;
+    }
+    const id = selectedFeedback.id;
+    void (async () => {
+      try {
+        await markFeedbackResponseAsRead(supabase, id);
+        setUserFeedback((prev) =>
+          prev.map((f) =>
+            f.id === id
+              ? { ...f, adminResponseReadAt: new Date().toISOString() }
+              : f,
+          ),
+        );
+      } catch (err) {
+        console.warn('[FEEDBACK] mark as read failed', err);
+      }
+    })();
+  }, [selectedFeedback, isAdmin, user?.id, supabase]);
 
   const sendMessageToUser = async () => {
     if (!user?.id || !messageToUserId?.trim()) {
@@ -166,7 +341,7 @@ export default function FeedbackPage() {
     }
     setIsSendingMessage(true);
     try {
-      await createFeedback(supabase, {
+      const created = await createFeedback(supabase, {
         userId: user.id,
         type: 'other',
         subject: messageToUserSubject.trim(),
@@ -175,14 +350,14 @@ export default function FeedbackPage() {
       });
       toast({
         title: 'Message sent',
-        description: 'The user will see this message in their Feedback page.',
+        description: 'Opened as a chat thread with the user.',
       });
       setMessageToUserId('');
       setMessageToUserSubject('');
       setMessageToUserMessage('');
       setIsNewMessageDialogOpen(false);
-      const feedback = await getAllFeedback(supabase);
-      setAllFeedback(feedback);
+      await refreshFeedback();
+      setSelectedId(created.id);
     } catch (error) {
       console.error('[FEEDBACK] Error sending message:', error);
       toast({
@@ -194,47 +369,6 @@ export default function FeedbackPage() {
       setIsSendingMessage(false);
     }
   };
-
-  // Admin: status counts filtered by current type (so type row selection updates status numbers)
-  const statusCounts = useMemo(() => {
-    if (!isAdmin) return { all: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 };
-    const list = typeFilter === 'all' ? allFeedback : allFeedback.filter((f) => f.type === typeFilter);
-    const open = list.filter((f) => f.status === 'open').length;
-    const in_progress = list.filter((f) => f.status === 'in_progress').length;
-    const resolved = list.filter((f) => f.status === 'resolved').length;
-    const closed = list.filter((f) => f.status === 'closed').length;
-    return {
-      all: list.length,
-      open,
-      in_progress,
-      resolved,
-      closed,
-    };
-  }, [isAdmin, allFeedback, typeFilter]);
-
-  // Admin: type counts filtered by current status (so status selection updates type numbers)
-  const typeCounts = useMemo(() => {
-    if (!isAdmin) return { all: 0, bug: 0, feature: 0, other: 0 };
-    const list = statusFilter === 'all' ? allFeedback : allFeedback.filter((f) => f.status === statusFilter);
-    const bug = list.filter((f) => f.type === 'bug').length;
-    const feature = list.filter((f) => f.type === 'feature').length;
-    const other = list.filter((f) => f.type === 'other').length;
-    return {
-      all: list.length,
-      bug,
-      feature,
-      other,
-    };
-  }, [isAdmin, allFeedback, statusFilter]);
-
-  // Admin: filter full list by selected status and type (client-side)
-  const displayFeedback = useMemo(() => {
-    if (!isAdmin) return userFeedback;
-    let list = allFeedback;
-    if (statusFilter !== 'all') list = list.filter((f) => f.status === statusFilter);
-    if (typeFilter !== 'all') list = list.filter((f) => f.type === typeFilter);
-    return list;
-  }, [isAdmin, allFeedback, userFeedback, statusFilter, typeFilter]);
 
   const onSubmit = async (values: FeedbackFormValues) => {
     if (!user?.id) {
@@ -248,7 +382,7 @@ export default function FeedbackPage() {
 
     setIsSubmitting(true);
     try {
-      await createFeedback(supabase, {
+      const created = await createFeedback(supabase, {
         userId: user.id,
         type: values.type,
         subject: values.subject,
@@ -257,19 +391,12 @@ export default function FeedbackPage() {
 
       toast({
         title: 'Feedback submitted',
-        description: 'Thank you for your feedback! We will review it soon.',
+        description: 'You can continue the conversation in Messages.',
       });
 
       form.reset();
-      
-      // Refresh feedback list
-      if (isAdmin) {
-        const feedback = await getAllFeedback(supabase);
-        setAllFeedback(feedback);
-      } else {
-        const feedback = await getUserFeedback(supabase, user.id);
-        setUserFeedback(feedback);
-      }
+      await refreshFeedback();
+      setSelectedId(created.id);
     } catch (error) {
       console.error('[FEEDBACK] Error submitting feedback:', error);
       toast({
@@ -282,81 +409,25 @@ export default function FeedbackPage() {
     }
   };
 
-  const handleUpdateFeedback = async (feedbackId: string, updates: { status?: FeedbackStatus; adminResponse?: string }) => {
-    if (!user?.id) return;
-
-    setIsUpdatingFeedback(true);
+  const handleStatusChange = async (status: FeedbackStatus) => {
+    if (!selectedFeedback || !user?.id || !isAdmin) return;
+    setIsUpdatingStatus(true);
     try {
-      await updateFeedback(supabase, feedbackId, {
-        ...updates,
+      await updateFeedback(supabase, selectedFeedback.id, {
+        status,
         respondedBy: user.id,
       });
-
-      toast({
-        title: 'Feedback updated',
-        description: 'Feedback has been updated successfully.',
-      });
-
-      setIsResponseDialogOpen(false);
-      setSelectedFeedback(null);
-      setAdminResponse('');
-
-      // Refresh full list so counts stay correct
-      const feedback = await getAllFeedback(supabase);
-      setAllFeedback(feedback);
+      await refreshFeedback();
+      toast({ title: 'Status updated' });
     } catch (error) {
-      console.error('[FEEDBACK] Error updating feedback:', error);
+      console.error('[FEEDBACK] Error updating status:', error);
       toast({
         title: 'Error',
-        description: 'Failed to update feedback. Please try again.',
+        description: 'Failed to update status.',
         variant: 'destructive',
       });
     } finally {
-      setIsUpdatingFeedback(false);
-    }
-  };
-
-  const openResponseDialog = (feedback: Feedback) => {
-    setSelectedFeedback(feedback);
-    setAdminResponse(feedback.adminResponse || '');
-    setIsResponseDialogOpen(true);
-  };
-
-  const handleMarkAsRead = async (feedbackId: string) => {
-    if (!user?.id) return;
-    
-    setIsMarkingAsRead(feedbackId);
-    try {
-      await markFeedbackResponseAsRead(supabase, feedbackId);
-      
-      // Update local state
-      if (isAdmin) {
-        setAllFeedback(prev => prev.map(f => 
-          f.id === feedbackId 
-            ? { ...f, adminResponseReadAt: new Date().toISOString() }
-            : f
-        ));
-      } else {
-        setUserFeedback(prev => prev.map(f => 
-          f.id === feedbackId 
-            ? { ...f, adminResponseReadAt: new Date().toISOString() }
-            : f
-        ));
-      }
-      
-      toast({
-        title: 'Marked as Read',
-        description: 'The response has been marked as read.',
-      });
-    } catch (error: any) {
-      console.error('[FEEDBACK] Error marking as read:', error);
-      toast({
-        title: 'Error',
-        description: error.message || 'Failed to mark as read. Please try again.',
-        variant: 'destructive',
-      });
-    } finally {
-      setIsMarkingAsRead(null);
+      setIsUpdatingStatus(false);
     }
   };
 
@@ -367,11 +438,11 @@ export default function FeedbackPage() {
       await deleteFeedback(supabase, deleteConfirmId);
       toast({
         title: 'Feedback deleted',
-        description: 'The entry has been removed.',
+        description: 'The thread has been removed.',
       });
+      if (selectedId === deleteConfirmId) setSelectedId(null);
       setDeleteConfirmId(null);
-      const feedback = await getAllFeedback(supabase);
-      setAllFeedback(feedback);
+      await refreshFeedback();
     } catch (error) {
       console.error('[FEEDBACK] Error deleting:', error);
       toast({
@@ -415,206 +486,233 @@ export default function FeedbackPage() {
     </button>
   );
 
-  const renderFeedbackItem = (feedback: Feedback) => {
-    const isReceivedMessage = !isAdmin && feedback.recipientId === user?.id;
-    const typeInfo = feedbackTypeLabels[feedback.type];
-    const statusInfo = statusLabels[feedback.status];
-    const TypeIcon = typeInfo.icon;
-    const StatusIcon = statusInfo.icon;
-
-    return (
-      <div
-        key={feedback.id}
-        className="overflow-hidden rounded-md border border-border bg-background"
-      >
-        <div className="flex flex-col gap-3 border-b border-border bg-muted/40 px-4 py-2.5 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <TypeIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <h3 className="text-sm font-medium text-foreground">{feedback.subject}</h3>
-              {isReceivedMessage ? (
-                <Badge variant="secondary" className="text-[10px]">
-                  Message from admin
-                </Badge>
-              ) : (
-                <>
-                  <Badge
-                    variant={feedback.type === 'bug' ? 'destructive' : 'outline'}
-                    className="text-[10px]"
-                  >
-                    {typeInfo.label}
-                  </Badge>
-                  <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                    <span
-                      className={cn(
-                        'h-1.5 w-1.5 rounded-full',
-                        feedback.status === 'resolved' && 'bg-emerald-500',
-                        feedback.status === 'open' && 'bg-amber-500',
-                        feedback.status === 'in_progress' && 'bg-sky-500',
-                        feedback.status === 'closed' && 'bg-muted-foreground',
-                      )}
-                    />
-                    <StatusIcon className="h-3 w-3" />
-                    {statusInfo.label}
-                  </span>
-                </>
-              )}
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              {isReceivedMessage
-                ? `Received ${format(new Date(feedback.createdAt), 'MMM d, yyyy · HH:mm')}`
-                : isAdmin
-                  ? `Submitted ${format(new Date(feedback.createdAt), 'MMM d, yyyy · HH:mm')}`
-                  : `Submitted ${format(new Date(feedback.createdAt), 'MMM d, yyyy · HH:mm')}`}
-            </p>
-            {isAdmin ? (
-              <p className="text-[11px] text-muted-foreground">
-                {feedback.recipientId && feedback.recipient
-                  ? `To: ${[feedback.recipient.first_name, feedback.recipient.last_name].filter(Boolean).join(' ').trim() || feedback.recipient.username || 'Unknown'}${feedback.recipient.email ? ` (${feedback.recipient.email})` : ''}`
-                  : `From: ${
-                      feedback.submitter
-                        ? [feedback.submitter.first_name, feedback.submitter.last_name]
-                            .filter(Boolean)
-                            .join(' ')
-                            .trim() ||
-                          feedback.submitter.username ||
-                          'Unknown'
-                        : 'Unknown user'
-                    }${
-                      feedback.submitter?.email
-                        ? ` (${feedback.submitter.email})`
-                        : feedback.userId
-                          ? ` (${feedback.userId.slice(0, 8)}…)`
-                          : ''
-                    }`}
-              </p>
-            ) : null}
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {isAdmin ? (
-              <>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 rounded-md border-border text-xs"
-                  onClick={() => openResponseDialog(feedback)}
-                >
-                  {feedback.recipientId
-                    ? feedback.adminResponse
-                      ? 'Edit follow-up'
-                      : 'Add follow-up'
-                    : feedback.adminResponse
-                      ? 'Edit response'
-                      : 'Respond'}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 rounded-md border-border text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  onClick={() => setDeleteConfirmId(feedback.id)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </>
-            ) : null}
-          </div>
-        </div>
-        <div className="space-y-3 px-4 py-3 sm:px-5 sm:py-4">
-          <p className="whitespace-pre-wrap text-sm text-foreground">{feedback.message}</p>
-          {feedback.adminResponse ? (
-            <div
-              className={cn(
-                'rounded-md border px-3 py-2.5',
-                !feedback.adminResponseReadAt && !isAdmin
-                  ? 'border-amber-500/30 bg-amber-500/5'
-                  : 'border-border bg-muted/40',
-              )}
-            >
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-medium text-foreground">Admin response</span>
-                  {!feedback.adminResponseReadAt && !isAdmin ? (
-                    <Badge className="text-[10px]">New</Badge>
-                  ) : null}
-                  {feedback.adminResponseAt ? (
-                    <span className="text-[11px] text-muted-foreground">
-                      {format(new Date(feedback.adminResponseAt), 'MMM d, yyyy · HH:mm')}
-                    </span>
-                  ) : null}
-                </div>
-                {!feedback.adminResponseReadAt && !isAdmin ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 rounded-md border-border text-xs"
-                    onClick={() => handleMarkAsRead(feedback.id)}
-                    disabled={isMarkingAsRead === feedback.id}
-                  >
-                    {isMarkingAsRead === feedback.id ? (
-                      <>
-                        <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                        Marking…
-                      </>
-                    ) : (
-                      'Mark as read'
-                    )}
-                  </Button>
-                ) : null}
-              </div>
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                {feedback.adminResponse}
-              </p>
-            </div>
-          ) : null}
-        </div>
-      </div>
-    );
-  };
-
-  const renderFeedbackList = () => {
+  const renderThreadList = () => {
     if (isLoadingFeedback) {
       return (
-        <div className="space-y-3">
-          {[1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className="overflow-hidden rounded-md border border-border bg-background"
-            >
-              <div className="border-b border-border bg-muted/40 px-4 py-2.5">
-                <Skeleton className="h-4 w-1/3" />
-              </div>
-              <div className="space-y-2 px-4 py-4">
-                <Skeleton className="h-3 w-1/4" />
-                <Skeleton className="h-16 w-full" />
-              </div>
-            </div>
+        <div className="space-y-2 p-2">
+          {[1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-16 w-full rounded-md" />
           ))}
         </div>
       );
     }
+
     if (displayFeedback.length === 0) {
       return (
-        <div className="overflow-hidden rounded-md border border-border bg-background">
-          <div className="border-b border-border bg-muted/40 px-4 py-2.5">
-            <p className="text-xs font-medium text-foreground">
-              {isAdmin ? 'No matching feedback' : 'No feedback yet'}
-            </p>
-          </div>
-          <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
-            <MessageSquare className="h-5 w-5 text-muted-foreground" />
-            <p className="mt-3 max-w-md text-xs text-muted-foreground">
-              {isAdmin
-                ? 'No feedback found matching your filters.'
-                : "You haven't submitted any feedback yet."}
-            </p>
-          </div>
+        <div className="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center">
+          <MessageSquare className="h-5 w-5 text-muted-foreground" />
+          <p className="text-xs text-muted-foreground">
+            {isAdmin ? 'No threads match these filters.' : 'No conversations yet.'}
+          </p>
         </div>
       );
     }
+
     return (
-      <div className="space-y-3">{displayFeedback.map(renderFeedbackItem)}</div>
+      <div className="divide-y divide-border overflow-y-auto">
+        {displayFeedback.map((feedback) => {
+          const TypeIcon = feedbackTypeLabels[feedback.type].icon;
+          const active = feedback.id === selectedId;
+          const unread =
+            !isAdmin &&
+            Boolean(feedback.adminResponse) &&
+            !feedback.adminResponseReadAt;
+          const isAdminDm = Boolean(feedback.recipientId);
+          const peer = isAdmin
+            ? isAdminDm
+              ? displayPersonName(feedback.recipient, 'User')
+              : displayPersonName(feedback.submitter, 'User')
+            : isAdminDm
+              ? 'SeaJourney'
+              : 'Your feedback';
+
+          return (
+            <button
+              key={feedback.id}
+              type="button"
+              onClick={() => setSelectedId(feedback.id)}
+              className={cn(
+                'flex w-full flex-col gap-1 px-3 py-3 text-left transition-colors',
+                active ? 'bg-muted/70' : 'hover:bg-muted/40',
+              )}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex items-center gap-1.5">
+                  <TypeIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate text-sm font-medium text-foreground">
+                    {feedback.subject}
+                  </span>
+                  {unread ? (
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                  ) : null}
+                </div>
+                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                  {format(new Date(feedback.createdAt), 'd MMM')}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                <span className="truncate">{peer}</span>
+                {!isAdminDm ? (
+                  <>
+                    <span className="text-border">·</span>
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1',
+                        feedback.status === 'open' && 'text-amber-700 dark:text-amber-400',
+                        feedback.status === 'in_progress' && 'text-sky-700 dark:text-sky-400',
+                        feedback.status === 'resolved' && 'text-emerald-700 dark:text-emerald-400',
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'h-1.5 w-1.5 rounded-full',
+                          feedback.status === 'resolved' && 'bg-emerald-500',
+                          feedback.status === 'open' && 'bg-amber-500',
+                          feedback.status === 'in_progress' && 'bg-sky-500',
+                          feedback.status === 'closed' && 'bg-muted-foreground',
+                        )}
+                      />
+                      {statusLabels[feedback.status].label}
+                    </span>
+                  </>
+                ) : (
+                  <Badge variant="secondary" className="h-4 px-1.5 text-[9px]">
+                    DM
+                  </Badge>
+                )}
+              </div>
+              <p className="line-clamp-1 text-[11px] text-muted-foreground">
+                {feedback.adminResponse || feedback.message}
+              </p>
+            </button>
+          );
+        })}
+      </div>
     );
   };
+
+  const renderChatPane = () => {
+    if (!user?.id) return null;
+
+    if (!selectedFeedback) {
+      return (
+        <div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-2 rounded-md border border-border bg-background px-6 text-center">
+          <MessageSquare className="h-5 w-5 text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">
+            Select a thread to view the conversation.
+          </p>
+        </div>
+      );
+    }
+
+    const isAdminDm = Boolean(selectedFeedback.recipientId);
+    const peerLabel = isAdmin
+      ? isAdminDm
+        ? displayPersonName(selectedFeedback.recipient, 'User')
+        : displayPersonName(selectedFeedback.submitter, 'User')
+      : 'SeaJourney';
+
+    return (
+      <div className="flex h-full min-h-[420px] flex-col gap-3">
+        <div className="overflow-hidden rounded-md border border-border bg-background">
+          <div className="flex flex-col gap-3 border-b border-border bg-muted/40 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="truncate text-sm font-medium text-foreground">
+                  {selectedFeedback.subject}
+                </h2>
+                {!isAdminDm ? (
+                  <Badge
+                    variant={
+                      selectedFeedback.type === 'bug' ? 'destructive' : 'outline'
+                    }
+                    className="text-[10px]"
+                  >
+                    {feedbackTypeLabels[selectedFeedback.type].label}
+                  </Badge>
+                ) : (
+                  <Badge variant="secondary" className="text-[10px]">
+                    Direct message
+                  </Badge>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {isAdmin
+                  ? isAdminDm
+                    ? `To ${peerLabel}`
+                    : `From ${peerLabel}`
+                  : isAdminDm
+                    ? 'Message from SeaJourney'
+                    : `Opened ${format(new Date(selectedFeedback.createdAt), 'd MMM yyyy · HH:mm')}`}
+              </p>
+            </div>
+
+            {isAdmin ? (
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {!isAdminDm ? (
+                  <Select
+                    value={selectedFeedback.status}
+                    onValueChange={(v) =>
+                      void handleStatusChange(v as FeedbackStatus)
+                    }
+                    disabled={isUpdatingStatus}
+                  >
+                    <SelectTrigger className="h-8 w-[140px] rounded-md border-border text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="open">Open</SelectItem>
+                      <SelectItem value="in_progress">In progress</SelectItem>
+                      <SelectItem value="resolved">Resolved</SelectItem>
+                      <SelectItem value="closed">Closed</SelectItem>
+                    </SelectContent>
+                  </Select>
+                ) : null}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 rounded-md border-border text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => setDeleteConfirmId(selectedFeedback.id)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <FeedbackThreadChat
+          key={selectedFeedback.id}
+          feedbackId={selectedFeedback.id}
+          currentUserId={user.id}
+          senderRole={isAdmin ? 'admin' : 'user'}
+          selfLabel="You"
+          peerLabel={peerLabel}
+          canSend={selectedFeedback.status !== 'closed'}
+          className="min-h-[360px] flex-1"
+          emptyHint="Conversation will appear here once messages sync."
+        />
+      </div>
+    );
+  };
+
+  const inboxLayout = (
+    <div className="grid min-h-[520px] gap-3 lg:grid-cols-[minmax(260px,320px)_1fr]">
+      <div className="flex max-h-[70vh] flex-col overflow-hidden rounded-md border border-border bg-background lg:max-h-[calc(100vh-220px)]">
+        <div className="border-b border-border bg-muted/40 px-3 py-2.5">
+          <p className="text-xs font-medium text-foreground">
+            {isAdmin ? 'Threads' : 'My conversations'}
+          </p>
+          <p className="text-[11px] text-muted-foreground">
+            <span className="font-mono tabular-nums">{displayFeedback.length}</span>{' '}
+            {displayFeedback.length === 1 ? 'thread' : 'threads'}
+          </p>
+        </div>
+        {renderThreadList()}
+      </div>
+      <div className="min-h-0">{renderChatPane()}</div>
+    </div>
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -626,11 +724,13 @@ export default function FeedbackPage() {
             <span className="text-border">/</span>
             <span className="text-foreground">Feedback</span>
           </div>
-          <h1 className="text-xl font-medium tracking-tight text-foreground">Feedback</h1>
+          <h1 className="text-xl font-medium tracking-tight text-foreground">
+            Feedback
+          </h1>
           <p className="max-w-2xl text-sm text-muted-foreground">
             {isAdmin
-              ? 'Review user feedback, reply, and send direct messages.'
-              : 'Report problems or suggest improvements for SeaJourney.'}
+              ? 'Realtime chat with users — reply in-thread like the mobile Messages feed.'
+              : 'Report problems, suggest ideas, and chat with the SeaJourney team.'}
           </p>
         </div>
         {isAdmin ? (
@@ -638,7 +738,9 @@ export default function FeedbackPage() {
             <div className="hidden items-center gap-3 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground sm:flex">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                <span className="font-mono tabular-nums text-foreground">{statusCounts.open}</span>
+                <span className="font-mono tabular-nums text-foreground">
+                  {statusCounts.open}
+                </span>
                 open
               </span>
               <span className="h-3 w-px bg-border" />
@@ -675,7 +777,12 @@ export default function FeedbackPage() {
                     [
                       ['all', 'All', statusCounts.all, MessageSquare],
                       ['open', 'Open', statusCounts.open, Clock],
-                      ['in_progress', 'In progress', statusCounts.in_progress, AlertCircle],
+                      [
+                        'in_progress',
+                        'In progress',
+                        statusCounts.in_progress,
+                        AlertCircle,
+                      ],
                       ['resolved', 'Resolved', statusCounts.resolved, CheckCircle2],
                       ['closed', 'Closed', statusCounts.closed, XCircle],
                     ] as const
@@ -714,50 +821,62 @@ export default function FeedbackPage() {
             </div>
           </div>
 
-          {renderFeedbackList()}
+          {inboxLayout}
         </div>
       ) : (
-        <Tabs defaultValue="submit" className="w-full space-y-4">
-          <div className="flex flex-wrap items-center gap-1 rounded-md border border-border bg-muted/40 p-0.5 w-fit">
+        <Tabs defaultValue="messages" className="w-full space-y-4">
+          <div className="flex w-fit flex-wrap items-center gap-1 rounded-md border border-border bg-muted/40 p-0.5">
             <TabsList className="h-auto bg-transparent p-0">
               <TabsTrigger
-                value="submit"
+                value="messages"
                 className="h-7 rounded-[5px] px-2.5 text-xs data-[state=active]:bg-background data-[state=active]:shadow-sm"
               >
                 <MessageSquare className="mr-1.5 h-3.5 w-3.5" />
-                Submit
-              </TabsTrigger>
-              <TabsTrigger
-                value="history"
-                className="h-7 rounded-[5px] px-2.5 text-xs data-[state=active]:bg-background data-[state=active]:shadow-sm"
-              >
-                <Clock className="mr-1.5 h-3.5 w-3.5" />
-                My feedback
+                Messages
                 <span className="ml-1.5 rounded px-1 font-mono text-[10px] tabular-nums text-muted-foreground">
                   {userFeedback.length}
                 </span>
               </TabsTrigger>
+              <TabsTrigger
+                value="submit"
+                className="h-7 rounded-[5px] px-2.5 text-xs data-[state=active]:bg-background data-[state=active]:shadow-sm"
+              >
+                <Send className="mr-1.5 h-3.5 w-3.5" />
+                New feedback
+              </TabsTrigger>
             </TabsList>
           </div>
+
+          <TabsContent value="messages" className="mt-0">
+            {inboxLayout}
+          </TabsContent>
 
           <TabsContent value="submit" className="mt-0">
             <div className="overflow-hidden rounded-md border border-border bg-background">
               <div className="border-b border-border bg-muted/40 px-4 py-2.5">
-                <h2 className="text-xs font-medium text-foreground">Submit feedback</h2>
+                <h2 className="text-xs font-medium text-foreground">
+                  Start a conversation
+                </h2>
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Found a problem or have an idea? Send it here.
+                  Opens a chat thread the team can reply to in realtime.
                 </p>
               </div>
               <div className="px-4 py-4 sm:px-5 sm:py-5">
                 <Form {...form}>
-                  <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5">
+                  <form
+                    onSubmit={form.handleSubmit(onSubmit)}
+                    className="space-y-5"
+                  >
                     <FormField
                       control={form.control}
                       name="type"
                       render={({ field }) => (
                         <FormItem>
                           <FormLabel className="text-xs">Type</FormLabel>
-                          <Select onValueChange={field.onChange} defaultValue={field.value}>
+                          <Select
+                            onValueChange={field.onChange}
+                            defaultValue={field.value}
+                          >
                             <FormControl>
                               <SelectTrigger className="h-9 rounded-md border-border text-sm">
                                 <SelectValue placeholder="Select feedback type" />
@@ -805,9 +924,6 @@ export default function FeedbackPage() {
                               {...field}
                             />
                           </FormControl>
-                          <FormDescription className="text-[11px]">
-                            3–200 characters
-                          </FormDescription>
                           <FormMessage />
                         </FormItem>
                       )}
@@ -818,17 +934,14 @@ export default function FeedbackPage() {
                       name="message"
                       render={({ field }) => (
                         <FormItem>
-                          <FormLabel className="text-xs">Message</FormLabel>
+                          <FormLabel className="text-xs">First message</FormLabel>
                           <FormControl>
                             <Textarea
-                              placeholder="Describe the problem or idea in detail…"
+                              placeholder="Describe the problem or idea…"
                               className="min-h-[140px] rounded-md border-border text-sm"
                               {...field}
                             />
                           </FormControl>
-                          <FormDescription className="text-[11px]">
-                            10–5000 characters
-                          </FormDescription>
                           <FormMessage />
                         </FormItem>
                       )}
@@ -839,31 +952,32 @@ export default function FeedbackPage() {
                       disabled={isSubmitting}
                       className="h-8 rounded-md text-xs"
                     >
-                      {isSubmitting && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                      Submit feedback
+                      {isSubmitting && (
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      )}
+                      Start chat
                     </Button>
                   </form>
                 </Form>
               </div>
             </div>
           </TabsContent>
-
-          <TabsContent value="history" className="mt-0">
-            {renderFeedbackList()}
-          </TabsContent>
         </Tabs>
       )}
 
-      {isAdmin && (
-        <Dialog open={isNewMessageDialogOpen} onOpenChange={setIsNewMessageDialogOpen}>
+      {isAdmin ? (
+        <Dialog
+          open={isNewMessageDialogOpen}
+          onOpenChange={setIsNewMessageDialogOpen}
+        >
           <DialogContent className="max-w-md rounded-md">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-base font-medium">
                 <Send className="h-4 w-4" />
-                Send message to user
+                New message to user
               </DialogTitle>
               <DialogDescription>
-                The user will see this under Feedback → My feedback.
+                Starts a realtime chat thread the user can reply to.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-4 pt-1">
@@ -876,9 +990,7 @@ export default function FeedbackPage() {
                   <SelectContent>
                     {usersList.map((u) => (
                       <SelectItem key={u.id} value={u.id}>
-                        {[u.first_name, u.last_name].filter(Boolean).join(' ').trim() ||
-                          u.username ||
-                          'Unknown'}
+                        {displayPersonName(u)}
                         {u.email ? ` (${u.email})` : ''}
                       </SelectItem>
                     ))}
@@ -896,7 +1008,7 @@ export default function FeedbackPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium">Message</label>
+                <label className="text-xs font-medium">First message</label>
                 <Textarea
                   placeholder="Write your message…"
                   className="min-h-[120px] rounded-md border-border text-sm"
@@ -916,109 +1028,19 @@ export default function FeedbackPage() {
                 </Button>
                 <Button
                   className="h-8 rounded-md text-xs"
-                  onClick={sendMessageToUser}
+                  onClick={() => void sendMessageToUser()}
                   disabled={isSendingMessage}
                 >
-                  {isSendingMessage && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                  Send message
+                  {isSendingMessage && (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  )}
+                  Start chat
                 </Button>
               </div>
             </div>
           </DialogContent>
         </Dialog>
-      )}
-
-      {isAdmin && (
-        <Dialog open={isResponseDialogOpen} onOpenChange={setIsResponseDialogOpen}>
-          <DialogContent className="max-w-2xl rounded-md">
-            <DialogHeader>
-              <DialogTitle className="text-base font-medium">Respond to feedback</DialogTitle>
-              <DialogDescription className="space-y-1">
-                <span className="block">{selectedFeedback?.subject}</span>
-                <span className="block text-muted-foreground">
-                  Submitted by:{' '}
-                  {selectedFeedback?.submitter
-                    ? [selectedFeedback.submitter.first_name, selectedFeedback.submitter.last_name]
-                        .filter(Boolean)
-                        .join(' ')
-                        .trim() ||
-                      selectedFeedback.submitter.username ||
-                      'Unknown'
-                    : 'Unknown user'}
-                  {selectedFeedback?.submitter?.email
-                    ? ` (${selectedFeedback.submitter.email})`
-                    : selectedFeedback?.userId
-                      ? ` (${selectedFeedback.userId.slice(0, 8)}…)`
-                      : ''}
-                </span>
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Status</label>
-                <Select
-                  value={selectedFeedback?.status || 'open'}
-                  onValueChange={(value) => {
-                    if (selectedFeedback) {
-                      setSelectedFeedback({
-                        ...selectedFeedback,
-                        status: value as FeedbackStatus,
-                      });
-                    }
-                  }}
-                >
-                  <SelectTrigger className="h-9 rounded-md border-border text-sm">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="open">Open</SelectItem>
-                    <SelectItem value="in_progress">In progress</SelectItem>
-                    <SelectItem value="resolved">Resolved</SelectItem>
-                    <SelectItem value="closed">Closed</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Response</label>
-                <Textarea
-                  value={adminResponse}
-                  onChange={(e) => setAdminResponse(e.target.value)}
-                  placeholder="Enter your response…"
-                  className="min-h-[150px] rounded-md border-border text-sm"
-                />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button
-                variant="outline"
-                className="h-8 rounded-md text-xs"
-                onClick={() => {
-                  setIsResponseDialogOpen(false);
-                  setSelectedFeedback(null);
-                  setAdminResponse('');
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                className="h-8 rounded-md text-xs"
-                onClick={() => {
-                  if (selectedFeedback) {
-                    handleUpdateFeedback(selectedFeedback.id, {
-                      status: selectedFeedback.status,
-                      adminResponse: adminResponse || undefined,
-                    });
-                  }
-                }}
-                disabled={isUpdatingFeedback}
-              >
-                {isUpdatingFeedback && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                Save response
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
+      ) : null}
 
       <AlertDialog
         open={!!deleteConfirmId}
@@ -1026,21 +1048,26 @@ export default function FeedbackPage() {
       >
         <AlertDialogContent className="rounded-md">
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete feedback?</AlertDialogTitle>
+            <AlertDialogTitle>Delete thread?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently remove this feedback entry. This action cannot be undone.
+              This permanently removes the feedback thread and its chat messages.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="h-8 rounded-md text-xs" disabled={isDeletingFeedback}>
+            <AlertDialogCancel
+              className="h-8 rounded-md text-xs"
+              disabled={isDeletingFeedback}
+            >
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
               className="h-8 rounded-md text-xs"
-              onClick={handleDeleteFeedback}
+              onClick={() => void handleDeleteFeedback()}
               disabled={isDeletingFeedback}
             >
-              {isDeletingFeedback && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              {isDeletingFeedback && (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              )}
               Delete
             </AlertDialogAction>
           </AlertDialogFooter>

@@ -42,8 +42,11 @@ import {
 } from '@/lib/ais/place-memory';
 import { reverseGeocodeStructured } from '@/lib/geocoding/reverse-geocode';
 import {
+  AIS_LEAVE_PAUSE_LOG_NOTE,
   ONBOARD_TOGGLE_LOG_NOTE,
+  clearSpuriousOnboardToggleLeaveLogs,
   isCrewEligibleForAisSeaService,
+  isSpuriousOnboardToggleLeaveLog,
   shouldForceOnLeaveFromOnboardTracker,
 } from '@/lib/crew-rotation/onboard-leave-side-effects';
 import { sendUserNotification } from '@/lib/notifications/send-user-notification';
@@ -150,7 +153,7 @@ export async function syncCrewStateFromAis(
               state: 'on-leave',
               notes: fromOnboardTracker
                 ? ONBOARD_TOGGLE_LOG_NOTE
-                : 'On leave — AIS sea-service paused until an onboard state is set.',
+                : AIS_LEAVE_PAUSE_LOG_NOTE,
             },
             { onConflict: 'user_id,vessel_id,date' },
           );
@@ -190,6 +193,18 @@ export async function syncCrewStateFromAis(
         userId,
         vesselId,
       };
+    }
+
+    // Repair false tracker leave stamps (default onboard=false was briefly
+    // treated as leave) so AIS can resume writing sea-service.
+    try {
+      await clearSpuriousOnboardToggleLeaveLogs({
+        crewUserId: userId,
+        vesselId,
+        fromIso: logDate,
+      });
+    } catch (err) {
+      console.warn('[crew-ais-sync] spurious leave cleanup failed', userId, err);
     }
 
     // Default: cache-only. Vessel cron owns due provider fetches.
@@ -396,8 +411,21 @@ export async function syncCrewStateFromAis(
       .eq('date', logDate)
       .maybeSingle();
 
+    const spuriousToggleLeave = existingLog
+      ? await isSpuriousOnboardToggleLeaveLog({
+          crewUserId: userId,
+          vesselId,
+          dateIso: logDate,
+          state: existingLog.state as string | undefined,
+          notes: existingLog.notes as string | null | undefined,
+        })
+      : false;
+
+    // Real on-leave / non-AIS notes stay protected. Spurious tracker stamps
+    // written when default onboard=false was mistaken for leave can be replaced.
     const isManuallyOverridden =
       existingLog &&
+      !spuriousToggleLeave &&
       (existingLog.state === 'on-leave' ||
         (typeof existingLog.notes === 'string' &&
           !existingLog.notes.startsWith('[AIS')));
@@ -406,6 +434,7 @@ export async function syncCrewStateFromAis(
       existingLogFound: !!existingLog,
       existingState: existingLog?.state ?? null,
       existingNotes: existingLog?.notes ?? null,
+      spuriousToggleLeave,
       isManuallyOverridden,
       willUpsert: !isManuallyOverridden,
       newState: aggregate.state,
@@ -885,4 +914,224 @@ export function formatCrewAisSyncSummary(result: CrewAisSyncResult): string {
   }
   if (result.skipped && result.reason) return result.reason;
   return result.reason || 'Crew AIS sync failed';
+}
+
+export type AlignCrewToVesselAisResult = {
+  ok: boolean;
+  logDate: string;
+  state: DailyStatus | null;
+  source:
+    | 'daily_summary'
+    | 'peer_crew'
+    | 'vessel_manager'
+    | 'vessel_status'
+    | 'vessel_samples'
+    | null;
+  samplesSeeded: number;
+  reason?: string;
+};
+
+/**
+ * After an admin resume from leave, the crew member has no same-day samples
+ * (leave sync cleared them) so a normal crew sync can pick the wrong day
+ * state. Seed today's vessel AIS samples onto the crew account and write the
+ * shared vessel day state other crew / the vessel summary already use.
+ */
+export async function alignCrewAisDayToSharedVesselState(args: {
+  userId: string;
+  vesselId: string;
+  logDate?: string | null;
+  /** Short tag in daily_state_logs notes (default: admin resume). */
+  noteTag?: string | null;
+}): Promise<AlignCrewToVesselAisResult> {
+  const logDate = logDateForLiveAisSync(args.logDate);
+  const { userId, vesselId } = args;
+  const noteTag = (args.noteTag ?? 'admin resume').trim() || 'admin resume';
+
+  // 1. Seed vessel samples → crew samples so later aggregations match peers.
+  const { data: vesselSamples, error: vesselSampleErr } = await supabaseAdmin
+    .from('vessel_ais_state_samples')
+    .select(
+      'sampled_at, ais_position_at, state, nav_status, speed_kn, lat, lon, raw_position',
+    )
+    .eq('vessel_id', vesselId)
+    .eq('sample_date', logDate)
+    .order('sampled_at', { ascending: true });
+
+  if (vesselSampleErr) {
+    console.warn(
+      '[crew-ais-align] vessel sample load failed',
+      vesselId,
+      vesselSampleErr.message,
+    );
+  }
+
+  let samplesSeeded = 0;
+  for (const s of vesselSamples ?? []) {
+    const { error: insertErr } = await supabaseAdmin
+      .from('crew_ais_state_samples')
+      .insert({
+        user_id: userId,
+        vessel_id: vesselId,
+        sample_date: logDate,
+        sampled_at: s.sampled_at,
+        ais_position_at: s.ais_position_at ?? s.sampled_at,
+        state: s.state,
+        nav_status: s.nav_status ?? null,
+        speed_kn: s.speed_kn ?? null,
+        lat: s.lat ?? null,
+        lon: s.lon ?? null,
+        raw_position: s.raw_position ?? null,
+      });
+    if (!insertErr) {
+      samplesSeeded += 1;
+    } else if ((insertErr as { code?: string }).code !== '23505') {
+      console.warn(
+        '[crew-ais-align] crew sample seed failed',
+        userId,
+        insertErr.message,
+      );
+    }
+  }
+
+  // 2. Resolve the shared day state other consumers already track.
+  let state: DailyStatus | null = null;
+  let source: AlignCrewToVesselAisResult['source'] = null;
+
+  try {
+    const { getDailyAisSummary } = await import('@/lib/ais/daily-summary');
+    const summary = await getDailyAisSummary(vesselId, logDate);
+    if (summary?.qualifying_daily_state) {
+      state = summary.qualifying_daily_state as DailyStatus;
+      source = 'daily_summary';
+    }
+  } catch (err) {
+    console.warn('[crew-ais-align] daily summary lookup failed', err);
+  }
+
+  if (!state) {
+    const { data: peerLogs } = await supabaseAdmin
+      .from('daily_state_logs')
+      .select('user_id, state, notes')
+      .eq('vessel_id', vesselId)
+      .eq('date', logDate)
+      .neq('user_id', userId)
+      .neq('state', 'on-leave')
+      .like('notes', '[AIS%')
+      .limit(20);
+
+    const peer = (peerLogs ?? []).find((row) => row.state);
+    if (peer?.state) {
+      state = peer.state as DailyStatus;
+      source = 'peer_crew';
+    }
+  }
+
+  if (!state) {
+    const { data: vessel } = await supabaseAdmin
+      .from('vessels')
+      .select('vessel_manager_id')
+      .eq('id', vesselId)
+      .maybeSingle();
+    const managerId = vessel?.vessel_manager_id as string | null;
+    if (managerId) {
+      const { data: managerLog } = await supabaseAdmin
+        .from('daily_state_logs')
+        .select('state, notes')
+        .eq('user_id', managerId)
+        .eq('vessel_id', vesselId)
+        .eq('date', logDate)
+        .maybeSingle();
+      if (
+        managerLog?.state &&
+        managerLog.state !== 'on-leave' &&
+        typeof managerLog.notes === 'string' &&
+        managerLog.notes.startsWith('[AIS')
+      ) {
+        state = managerLog.state as DailyStatus;
+        source = 'vessel_manager';
+      }
+    }
+  }
+
+  if (!state && (vesselSamples?.length ?? 0) > 0) {
+    const asInput: CrewAisSample[] = (vesselSamples ?? []).map((s) => ({
+      state: s.state as DailyStatus,
+      sampledAt: s.sampled_at as string,
+      navStatus: (s.nav_status as string) ?? null,
+      speedKn: (s.speed_kn as number) ?? null,
+      lat: (s.lat as number) ?? null,
+      lon: (s.lon as number) ?? null,
+      rawPosition: (s.raw_position as DatalasticVesselPosition) ?? null,
+    }));
+    const aggregate = aggregateCrewDailyState(asInput);
+    state = aggregate.state;
+    source = 'vessel_samples';
+  }
+
+  if (!state) {
+    const { data: status } = await supabaseAdmin
+      .from('vessel_ais_status')
+      .select('seajourney_state')
+      .eq('vessel_id', vesselId)
+      .maybeSingle();
+    if (status?.seajourney_state && status.seajourney_state !== 'on-leave') {
+      state = status.seajourney_state as DailyStatus;
+      source = 'vessel_status';
+    }
+  }
+
+  if (!state) {
+    return {
+      ok: false,
+      logDate,
+      state: null,
+      source: null,
+      samplesSeeded,
+      reason: 'No shared vessel AIS state available for today',
+    };
+  }
+
+  const notes = [
+    '[AIS auto]',
+    `daily: ${state}`,
+    `${noteTag} · aligned to vessel`,
+    source ? `source: ${source}` : null,
+    samplesSeeded > 0 ? `${samplesSeeded} vessel samples seeded` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const { error: upsertErr } = await supabaseAdmin.from('daily_state_logs').upsert(
+    {
+      user_id: userId,
+      vessel_id: vesselId,
+      date: logDate,
+      state,
+      ...(state === 'underway' ? { is_part_of_active_passage: false } : {}),
+      notes,
+    },
+    { onConflict: 'user_id,vessel_id,date' },
+  );
+
+  if (upsertErr) {
+    return {
+      ok: false,
+      logDate,
+      state,
+      source,
+      samplesSeeded,
+      reason: upsertErr.message,
+    };
+  }
+
+  await supabaseAdmin
+    .from('users')
+    .update({
+      ais_live_last_sync_at: new Date().toISOString(),
+      ais_live_last_sync_error: null,
+    })
+    .eq('id', userId);
+
+  return { ok: true, logDate, state, source, samplesSeeded };
 }

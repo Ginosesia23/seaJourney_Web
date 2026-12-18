@@ -9,9 +9,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import type { AisMonitorFetchPage, AisMonitorLogFilter } from '@/lib/ais/monitor/types';
 import { cn } from '@/lib/utils';
 
-import { HttpStatusBadge, ModeBadge, OutcomeBadge, TriggerBadge } from './badges';
+import { HttpStatusBadge, ModeBadge, OutcomeBadge, StateBadge, TriggerBadge } from './badges';
 import { FetchDetailSheet } from './fetch-detail-sheet';
-import { fmtMs, fmtNumber, fmtShortTime } from './format';
+import { fmtCredits, fmtMs, fmtNumber, fmtShortTime } from './format';
 import { useAdminMonitorQuery } from './hooks';
 import { SegmentedControl, studioTable } from './studio';
 
@@ -93,7 +93,7 @@ export function FetchLogTable({
 
   const rows = data?.rows ?? [];
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
-  const colSpan = vesselId ? 8 : 9;
+  const colSpan = vesselId ? 10 : 11;
 
   return (
     <div className="flex flex-col gap-3">
@@ -188,8 +188,14 @@ export function FetchLogTable({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-[11px] text-muted-foreground">{fmtShortTime(r.requestedAt)}</span>
                       <HttpStatusBadge status={r.httpStatus} />
+                      <StateBadge state={r.detectedState} />
                       <TriggerBadge trigger={r.triggerSource} />
                       <span className="font-mono text-[11px] text-muted-foreground">{fmtMs(r.responseTimeMs)}</span>
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {r.providerCreditsUsed != null
+                          ? `${fmtCredits(r.providerCreditsUsed)} cr`
+                          : '— cr'}
+                      </span>
                     </div>
                     {r.errorMessage ? <p className="line-clamp-1 text-[11px] text-destructive">{r.errorMessage}</p> : null}
                   </button>
@@ -206,8 +212,10 @@ export function FetchLogTable({
                   <TableHead className={studioTable.head}>Time (local)</TableHead>
                   {!vesselId ? <TableHead className={studioTable.head}>Vessel</TableHead> : null}
                   <TableHead className={studioTable.head}>Result</TableHead>
+                  <TableHead className={studioTable.head}>State</TableHead>
                   <TableHead className={studioTable.head}>HTTP</TableHead>
                   <TableHead className={cn(studioTable.head, 'text-right')}>Duration</TableHead>
+                  <TableHead className={cn(studioTable.head, 'text-right')}>Cost</TableHead>
                   <TableHead className={studioTable.head}>Trigger</TableHead>
                   <TableHead className={cn(studioTable.head, 'hidden lg:table-cell')}>Mode</TableHead>
                   <TableHead className={cn(studioTable.head, 'hidden xl:table-cell')}>Endpoint</TableHead>
@@ -263,10 +271,29 @@ export function FetchLogTable({
                         <OutcomeBadge success={r.success} providerCalled={r.providerCalled} />
                       </TableCell>
                       <TableCell className={studioTable.cell}>
+                        <StateBadge state={r.detectedState} />
+                      </TableCell>
+                      <TableCell className={studioTable.cell}>
                         <HttpStatusBadge status={r.httpStatus} />
                       </TableCell>
                       <TableCell className={cn(studioTable.cell, 'text-right font-mono text-xs tabular-nums')}>
                         {fmtMs(r.responseTimeMs)}
+                      </TableCell>
+                      <TableCell
+                        className={cn(
+                          studioTable.cell,
+                          'text-right font-mono text-xs tabular-nums',
+                          r.providerCreditsUsed == null && 'text-muted-foreground',
+                        )}
+                        title={
+                          r.providerCreditsUsed != null
+                            ? `${fmtCredits(r.providerCreditsUsed)} Datalastic credit(s)`
+                            : 'Credit cost not recorded for this fetch'
+                        }
+                      >
+                        {r.providerCreditsUsed != null
+                          ? `${fmtCredits(r.providerCreditsUsed)} cr`
+                          : '—'}
                       </TableCell>
                       <TableCell className={studioTable.cell}>
                         <TriggerBadge trigger={r.triggerSource} detail={r.triggerDetail} />

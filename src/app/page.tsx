@@ -29,6 +29,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Award,
+  BadgePercent,
   Bell,
   BookOpen,
   Briefcase,
@@ -49,7 +50,9 @@ import {
   FileText,
   Gauge,
   Globe,
+  Handshake,
   LayoutGrid,
+  Link2,
   MapPin,
   Menu,
   Monitor,
@@ -61,6 +64,7 @@ import {
   ScanSearch,
   Search,
   Send,
+  Share2,
   Shield,
   ShieldCheck,
   Ship,
@@ -813,6 +817,7 @@ function WkHeader({
     { label: 'Features', href: '/features' },
     { label: 'Vessels', href: '/for-vessels' },
     { label: 'Membership', href: '#membership' },
+    { label: 'Partners', href: '#partners' },
   ];
   return (
     <header
@@ -6497,6 +6502,117 @@ function AndroidBeta() {
 
 // ---------------------------------------------------------------------------
 // Final CTA (shared with new design)
+// Partnership program — earn a share for bringing people aboard
+// ---------------------------------------------------------------------------
+
+const partnerSteps = [
+  {
+    step: '01',
+    title: 'Apply',
+    desc: 'Tell us who you are and how you reach yacht crew or vessel teams.',
+    icon: Handshake,
+    accent: '#38bdf8',
+  },
+  {
+    step: '02',
+    title: 'Share your link',
+    desc: 'Get a personal referral link to share with your network.',
+    icon: Share2,
+    accent: '#34d399',
+  },
+  {
+    step: '03',
+    title: 'Earn a percentage',
+    desc: 'When people you bring become paying members, you earn a commission share.',
+    icon: BadgePercent,
+    accent: '#fbbf24',
+  },
+];
+
+function PartnershipProgram() {
+  return (
+    <section id="partners" className="py-24 sm:py-32" style={{ backgroundColor: 'var(--wk-bg)' }}>
+      <div className="container mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-3xl text-center">
+          <Eyebrow icon={Handshake} accent>
+            Paid partnership
+          </Eyebrow>
+          <h2
+            className="font-headline mt-5 text-3xl font-bold tracking-tight sm:text-4xl lg:text-5xl"
+            style={{ color: 'var(--wk-text)' }}
+          >
+            Help grow SeaJourney.{' '}
+            <span className="wk-gradient-text wk-gradient-text--amber">Earn a share</span>
+          </h2>
+          <p className="mx-auto mt-4 max-w-2xl text-lg" style={{ color: 'var(--wk-text-soft)' }}>
+            Join the partner program if you want to introduce crew and vessels to
+            the platform — and earn a percentage of the people you bring aboard.
+          </p>
+        </div>
+
+        <div className="mx-auto mt-14 grid max-w-5xl gap-8 md:grid-cols-3 md:gap-6">
+          {partnerSteps.map((item, i) => (
+            <motion.div
+              key={item.step}
+              initial={{ opacity: 0, y: 18 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, margin: '-40px' }}
+              transition={{ duration: 0.4, delay: i * 0.08 }}
+              className="text-center md:text-left"
+            >
+              <div className="inline-flex items-center gap-3">
+                <span
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-xl"
+                  style={{
+                    backgroundColor: `color-mix(in srgb, ${item.accent} 14%, transparent)`,
+                    color: item.accent,
+                  }}
+                >
+                  <item.icon className="h-5 w-5" />
+                </span>
+                <span
+                  className="font-mono text-xs font-semibold tracking-widest"
+                  style={{ color: 'var(--wk-text-muted)' }}
+                >
+                  {item.step}
+                </span>
+              </div>
+              <h3
+                className="mt-5 text-lg font-semibold"
+                style={{ color: 'var(--wk-text)' }}
+              >
+                {item.title}
+              </h3>
+              <p
+                className="mt-2 text-sm leading-relaxed"
+                style={{ color: 'var(--wk-text-soft)' }}
+              >
+                {item.desc}
+              </p>
+            </motion.div>
+          ))}
+        </div>
+
+        <motion.div
+          initial={{ opacity: 0, y: 14 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, margin: '-40px' }}
+          transition={{ duration: 0.45, delay: 0.15 }}
+          className="mx-auto mt-12 flex max-w-xl flex-col items-center gap-3 text-center"
+        >
+          <PrimaryCta href="/partners" tone="amber">
+            Apply to partner
+          </PrimaryCta>
+          <p className="inline-flex items-center gap-1.5 text-xs" style={{ color: 'var(--wk-text-muted)' }}>
+            <Link2 className="h-3.5 w-3.5" />
+            Referral tracking and commission rates shared after approval
+          </p>
+        </motion.div>
+      </div>
+    </section>
+  );
+}
+
 // ---------------------------------------------------------------------------
 
 function FinalCTA() {
@@ -6583,6 +6699,7 @@ function WkFooter() {
               links={[
                 { href: '/request-demo', label: 'Request demo' },
                 { href: '/faq', label: 'FAQ' },
+                { href: '/partners', label: 'Partner program' },
                 { href: '/sitemap', label: 'Sitemap' },
               ]}
             />

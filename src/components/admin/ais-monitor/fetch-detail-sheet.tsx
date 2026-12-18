@@ -8,9 +8,9 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Skeleton } from '@/components/ui/skeleton';
 import type { AisMonitorFetchDetail } from '@/lib/ais/monitor/types';
 
-import { HttpStatusBadge, ModeBadge, OutcomeBadge, TriggerBadge } from './badges';
+import { HttpStatusBadge, ModeBadge, OutcomeBadge, StateBadge, TriggerBadge } from './badges';
 import { ConsumersPanel } from './consumers-panel';
-import { fmtDateTime, fmtMs, humanizeToken } from './format';
+import { fmtCredits, fmtDateTime, fmtMs, humanizeToken } from './format';
 import { useAdminMonitorQuery } from './hooks';
 import { StudioPanel } from './studio';
 import { vesselMonitorHref } from './vessel-panels';
@@ -60,6 +60,7 @@ export function FetchDetailSheet({ fetchId, onClose }: { fetchId: string | null;
             <>
               <div className="flex flex-wrap items-center gap-2">
                 <OutcomeBadge success={f.success} providerCalled={f.providerCalled} />
+                <StateBadge state={f.detectedState ?? obs?.state} />
                 <HttpStatusBadge status={f.httpStatus} />
                 <TriggerBadge trigger={f.triggerSource} detail={f.triggerDetail} />
                 <span className="font-mono text-[11px] text-muted-foreground">{fmtMs(f.responseTimeMs)}</span>
@@ -101,8 +102,19 @@ export function FetchDetailSheet({ fetchId, onClose }: { fetchId: string | null;
                   <ModeBadge mode={f.trackingMode} />
                 </Row>
                 <Row label="Scheduled reason">{humanizeToken(f.scheduledReason)}</Row>
-                <Row label="Credits used">
-                  {f.providerCreditsUsed ?? <span className="text-muted-foreground">Not reported</span>}
+                <Row label="API cost">
+                  {f.providerCreditsUsed != null ? (
+                    <span className="font-mono">
+                      {fmtCredits(f.providerCreditsUsed)}{' '}
+                      <span className="text-muted-foreground">
+                        credit{f.providerCreditsUsed === 1 ? '' : 's'}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">
+                      Not recorded (pre-instrumentation or header missing)
+                    </span>
+                  )}
                 </Row>
                 {f.errorMessage ? (
                   <Row label="Error">
@@ -114,7 +126,9 @@ export function FetchDetailSheet({ fetchId, onClose }: { fetchId: string | null;
               <StudioPanel title="Resulting observation" icon={MapPin}>
                 {obs ? (
                   <>
-                    <Row label="State">{humanizeToken(obs.state)}</Row>
+                    <Row label="State">
+                      <StateBadge state={obs.state} />
+                    </Row>
                     <Row label="Speed" mono>
                       {obs.speedKn != null ? `${obs.speedKn.toFixed(1)} kn` : '—'}
                     </Row>
@@ -140,7 +154,11 @@ export function FetchDetailSheet({ fetchId, onClose }: { fetchId: string | null;
                 )}
               </StudioPanel>
 
-              <ConsumersPanel consumers={data?.consumers} />
+              <ConsumersPanel
+                consumers={data?.consumers}
+                vesselId={data?.consumers?.vesselId ?? f?.vesselId ?? null}
+                fetchState={f.detectedState ?? obs?.state ?? null}
+              />
             </>
           )}
         </div>

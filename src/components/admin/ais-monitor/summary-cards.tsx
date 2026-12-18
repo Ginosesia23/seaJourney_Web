@@ -8,6 +8,7 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock,
+  Coins,
   Gauge,
   Info,
   Radar,
@@ -23,7 +24,7 @@ import type { AisMonitorAlert, AisMonitorSummary } from '@/lib/ais/monitor/types
 import { cn } from '@/lib/utils';
 
 import { TriggerBadge } from './badges';
-import { fmtMs, fmtNumber, fmtPercent } from './format';
+import { fmtCredits, fmtEur, fmtMs, fmtNumber, fmtPercent } from './format';
 import {
   MiniStat,
   Pill,
@@ -81,6 +82,18 @@ export function SummaryKpis({ summary }: { summary: AisMonitorSummary }) {
       value: fmtNumber(month.total),
       hint: `${fmtNumber(month.failed)} failed`,
       icon: CalendarDays,
+    },
+    {
+      label: 'Credits this month',
+      value: summary.cost.available ? fmtCredits(summary.cost.monthCredits) : '—',
+      hint: summary.cost.available
+        ? summary.cost.monthEstimatedEur != null
+          ? `≈ ${fmtEur(summary.cost.monthEstimatedEur)} · ${fmtNumber(summary.cost.monthCreditsKnown)} priced`
+          : `${fmtNumber(summary.cost.monthCreditsKnown)} of ${fmtNumber(month.total)} priced`
+        : 'Awaiting X-Request-Cost on new fetches',
+      icon: Coins,
+      tone: summary.cost.available ? 'violet' : 'muted',
+      tooltip: summary.cost.reason,
     },
     {
       label: 'Tracking enabled',
@@ -196,7 +209,22 @@ export function SavingsCard({ summary }: { summary: AisMonitorSummary }) {
         </div>
         <p className="text-[11px] leading-relaxed text-muted-foreground">
           <span className="font-mono text-foreground">≈{fmtNumber(s.trackedVesselDays)}</span> tracked vessel-days.{' '}
-          {s.basis} Cost is not shown: {summary.cost.reason}
+          {s.basis}{' '}
+          {summary.cost.available ? (
+            <>
+              API credits this month:{' '}
+              <span className="font-mono text-foreground">{fmtCredits(summary.cost.monthCredits)}</span>
+              {summary.cost.monthEstimatedEur != null ? (
+                <>
+                  {' '}
+                  (≈ <span className="font-mono text-foreground">{fmtEur(summary.cost.monthEstimatedEur)}</span>)
+                </>
+              ) : null}
+              .
+            </>
+          ) : (
+            <>API cost: {summary.cost.reason}</>
+          )}
         </p>
       </div>
     </StudioPanel>

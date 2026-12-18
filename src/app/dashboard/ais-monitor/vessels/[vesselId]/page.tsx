@@ -23,6 +23,7 @@ import {
   StudioPageHeader,
   StudioPanel,
 } from '@/components/admin/ais-monitor/studio';
+import { rangeWindow } from '@/lib/ais/monitor/metrics';
 import type { AisMonitorRange, AisMonitorTimeseries, AisMonitorVesselDetail } from '@/lib/ais/monitor/types';
 import { cn } from '@/lib/utils';
 
@@ -61,12 +62,13 @@ export default function AdminAisMonitorVesselPage() {
 
   const d = detail.data;
   const s = d?.status ?? null;
+  const window = rangeWindow(range);
   const series: AisMonitorTimeseries | null = d
     ? {
         range,
-        bucket: range === '24h' ? 'hour' : 'day',
-        from: d.timeseries[0]?.bucketStart ?? '',
-        to: new Date().toISOString(),
+        bucket: window.bucket,
+        from: window.from,
+        to: window.to,
         vesselId,
         points: d.timeseries,
       }
@@ -196,7 +198,11 @@ export default function AdminAisMonitorVesselPage() {
             )}
           </StudioPanel>
 
-          <ConsumersPanel consumers={d.consumers} />
+          <ConsumersPanel
+            consumers={d.consumers}
+            vesselId={vesselId}
+            onResumed={() => void detail.refetch()}
+          />
         </>
       ) : detail.isLoading ? (
         <StatTileSkeletonGrid count={4} />
