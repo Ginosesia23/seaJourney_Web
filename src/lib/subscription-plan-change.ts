@@ -4,6 +4,10 @@ import { sendSubscriptionEmail } from '@/lib/subscription-emails';
 import type Stripe from 'stripe';
 import { seatTierForVesselTier } from '@/lib/vessel-plans';
 import { findVesselSeatPriceId } from '@/lib/vessel-seats';
+import {
+  getCrewStripeProductId,
+  getVesselStripeProductId,
+} from '@/lib/stripe-product-ids';
 
 function tierFromPrice(price: Stripe.Price): string {
   return ((price.metadata?.tier || '').toString().toLowerCase().trim() || 'standard');
@@ -118,8 +122,8 @@ export async function executeSubscriptionPlanChange(params: {
 }): Promise<SubscriptionPlanChangeResult> {
   const { subscriptionId, priceId, userId } = params;
 
-  const crewProductId = (process.env.STRIPE_SUBSCRIPTION_PRODUCT_ID || '').trim();
-  const vesselProductId = (process.env.STRIPE_VESSEL_SUBSCRIPTION_PRODUCT_ID || '').trim();
+  const crewProductId = getCrewStripeProductId() || '';
+  const vesselProductId = getVesselStripeProductId() || '';
 
   if (!crewProductId || !vesselProductId) {
     return {
@@ -127,7 +131,7 @@ export async function executeSubscriptionPlanChange(params: {
       status: 500,
       body: {
         error:
-          'Missing STRIPE_SUBSCRIPTION_PRODUCT_ID or STRIPE_VESSEL_SUBSCRIPTION_PRODUCT_ID',
+          'Missing crew Stripe product ID or STRIPE_VESSEL_SUBSCRIPTION_PRODUCT_ID',
       },
     };
   }

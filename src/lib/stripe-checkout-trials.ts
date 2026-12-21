@@ -1,11 +1,16 @@
 /**
  * Free-trial lengths for new subscriptions created via Stripe Checkout.
- * Crew vs vessel are inferred from STRIPE_SUBSCRIPTION_PRODUCT_ID vs STRIPE_VESSEL_SUBSCRIPTION_PRODUCT_ID.
+ * Crew vs vessel are inferred from the crew product env vars vs STRIPE_VESSEL_SUBSCRIPTION_PRODUCT_ID.
  *
  * Optional env overrides (integers, days):
  * - STRIPE_CREW_TRIAL_DAYS (default 7)
  * - STRIPE_VESSEL_TRIAL_DAYS (default 30, ~one month)
  */
+
+import {
+  getCrewStripeProductId,
+  getVesselStripeProductId,
+} from '@/lib/stripe-product-ids';
 
 export const DEFAULT_CREW_TRIAL_DAYS = 7;
 export const DEFAULT_VESSEL_TRIAL_DAYS = 30;
@@ -13,11 +18,6 @@ export const DEFAULT_VESSEL_TRIAL_DAYS = 30;
 /** Marketing copy for plan cards; align with defaults / STRIPE_*_TRIAL_DAYS if you change lengths */
 export const CREW_TRIAL_DISPLAY_LABEL = '7-day free trial';
 export const VESSEL_TRIAL_DISPLAY_LABEL = '30-day free trial';
-
-function normalizeStripeProductId(raw: string | undefined): string | null {
-  const t = raw?.trim().replace(/[;,\s]+$/, '');
-  return t || null;
-}
 
 function parseTrialDays(value: string | undefined, fallback: number): number {
   const n = parseInt(String(value ?? '').trim(), 10);
@@ -32,12 +32,8 @@ function parseTrialDays(value: string | undefined, fallback: number): number {
 export function getSubscriptionTrialPeriodDaysForProduct(
   productId: string,
 ): number | undefined {
-  const crewProductId = normalizeStripeProductId(
-    process.env.STRIPE_SUBSCRIPTION_PRODUCT_ID,
-  );
-  const vesselProductId = normalizeStripeProductId(
-    process.env.STRIPE_VESSEL_SUBSCRIPTION_PRODUCT_ID,
-  );
+  const crewProductId = getCrewStripeProductId();
+  const vesselProductId = getVesselStripeProductId();
 
   const crewDays = parseTrialDays(
     process.env.STRIPE_CREW_TRIAL_DAYS,

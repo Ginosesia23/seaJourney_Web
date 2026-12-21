@@ -1,6 +1,10 @@
 import type Stripe from 'stripe';
 
 import { canonicalizeVesselTier } from '@/supabase/database/subscription-helpers';
+import {
+  getCrewStripeProductId,
+  getVesselStripeProductId,
+} from '@/lib/stripe-product-ids';
 
 export function normalizeTier(raw: string | undefined | null): string {
   const t = (raw || '').toLowerCase().trim();
@@ -17,8 +21,8 @@ export function extractTierFromSubscription(sub: Stripe.Subscription): string {
     !(item.price?.metadata?.tier || item.price?.metadata?.price_tier || '').endsWith('_seat')
   );
 
-  const crewProductId = (process.env.STRIPE_SUBSCRIPTION_PRODUCT_ID || '').trim();
-  const vesselProductId = (process.env.STRIPE_VESSEL_SUBSCRIPTION_PRODUCT_ID || '').trim();
+  const crewProductId = getCrewStripeProductId() || '';
+  const vesselProductId = getVesselStripeProductId() || '';
 
   const picked =
     items.find((it) => {

@@ -3,6 +3,7 @@ import { createSupabaseServerClient } from '@/supabase/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { stripe } from '@/lib/stripe';
 import type Stripe from 'stripe';
+import { getCrewStripeProductId } from '@/lib/stripe-product-ids';
 
 async function getAuthedUserId(req: NextRequest): Promise<string | null> {
   const authHeader = req.headers.get('authorization');
@@ -45,13 +46,11 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    const productId = (process.env.STRIPE_SUBSCRIPTION_PRODUCT_ID || '')
-      .trim()
-      .replace(/[;,\s]+$/, '');
+    const productId = getCrewStripeProductId();
 
     if (!productId) {
       return NextResponse.json(
-        { error: 'STRIPE_SUBSCRIPTION_PRODUCT_ID is not configured' },
+        { error: 'STRIPE_CREW_SUBSCRIPTION_PRODUCT_ID is not configured' },
         { status: 500 },
       );
     }

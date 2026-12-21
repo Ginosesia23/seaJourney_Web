@@ -23,6 +23,11 @@ import {
 } from '@/lib/vessel-plans';
 import { findVesselSeatPriceId } from '@/lib/vessel-seats';
 import { createVesselAnnualSetupCheckout } from '@/lib/vessel-annual-billing';
+import {
+  crewStripeProductIdMissingMessage,
+  getCrewStripeProductId,
+  getVesselStripeProductId,
+} from '@/lib/stripe-product-ids';
 
 //
 // SUPABASE ADMIN CLIENT (server-only)
@@ -57,20 +62,16 @@ export async function getStripeProducts(
   isVesselAccount: boolean = false,
   options?: { includeSeats?: boolean },
 ): Promise<StripeProduct[]> {
-  const productId = (
-    isVesselAccount
-      ? process.env.STRIPE_VESSEL_SUBSCRIPTION_PRODUCT_ID
-      : process.env.STRIPE_SUBSCRIPTION_PRODUCT_ID
-  )
-    ?.trim()
-    .replace(/[;,\s]+$/, '');
-
-  const productType = isVesselAccount ? 'VESSEL' : 'CREW';
+  const productId = isVesselAccount
+    ? getVesselStripeProductId()
+    : getCrewStripeProductId();
 
   // Validate product ID
   if (!productId) {
     throw new Error(
-      `Stripe ${productType.toLowerCase()} product ID is not configured. Please set STRIPE_${productType}_SUBSCRIPTION_PRODUCT_ID.`,
+      isVesselAccount
+        ? 'Stripe vessel product ID is not configured. Please set STRIPE_VESSEL_SUBSCRIPTION_PRODUCT_ID.'
+        : crewStripeProductIdMissingMessage(),
     );
   }
 
@@ -185,11 +186,7 @@ export async function createCheckoutSession(
     else if (nick.includes('pro')) tier = 'pro';
   }
 
-  const vesselProductId = (
-    process.env.STRIPE_VESSEL_SUBSCRIPTION_PRODUCT_ID || ''
-  )
-    .trim()
-    .replace(/[;,\s]+$/, '');
+  const vesselProductId = getVesselStripeProductId() || '';
   const isVesselProduct = Boolean(vesselProductId && product.id === vesselProductId);
 
   let trialPeriodDays = options?.skipTrial
