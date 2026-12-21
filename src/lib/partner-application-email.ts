@@ -18,16 +18,16 @@ const PARTNER_INBOX =
   'hello@seajourneyapp.com';
 
 export type PartnerApplicationPayload = {
-  name: string;
+  name?: string;
   email: string;
   company?: string | null;
-  audience: 'crew' | 'captain' | 'agency' | 'trainer' | 'creator' | 'other';
-  reach: 'local' | 'regional' | 'global' | 'not_sure';
+  audience?: 'crew' | 'captain' | 'agency' | 'trainer' | 'creator' | 'other';
+  reach?: 'local' | 'regional' | 'global' | 'not_sure';
   channels?: string | null;
   message?: string | null;
 };
 
-const AUDIENCE_LABELS: Record<PartnerApplicationPayload['audience'], string> = {
+const AUDIENCE_LABELS: Record<NonNullable<PartnerApplicationPayload['audience']>, string> = {
   crew: 'Crew member',
   captain: 'Captain / officer',
   agency: 'Crew agency',
@@ -36,7 +36,7 @@ const AUDIENCE_LABELS: Record<PartnerApplicationPayload['audience'], string> = {
   other: 'Other',
 };
 
-const REACH_LABELS: Record<PartnerApplicationPayload['reach'], string> = {
+const REACH_LABELS: Record<NonNullable<PartnerApplicationPayload['reach']>, string> = {
   local: 'Local / one yacht network',
   regional: 'Regional (a few countries or fleets)',
   global: 'Global / large audience',
@@ -59,8 +59,8 @@ export async function sendPartnerApplicationEmails(
     return { success: false, error: new Error('Resend not configured') };
   }
 
-  const audienceLabel = AUDIENCE_LABELS[payload.audience];
-  const reachLabel = REACH_LABELS[payload.reach];
+  const audienceLabel = payload.audience && AUDIENCE_LABELS[payload.audience];
+  const reachLabel = payload.reach && REACH_LABELS[payload.reach];
   const companyLine = payload.company?.trim()
     ? `<tr><td style="padding:8px 0;color:#6b7280;font-size:14px;width:140px;vertical-align:top;">Company / brand</td><td style="padding:8px 0;color:#111827;font-size:14px;">${escapeHtml(payload.company.trim())}</td></tr>`
     : '';
@@ -78,18 +78,18 @@ export async function sendPartnerApplicationEmails(
   <table width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;margin:0 auto;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
     <tr>
       <td style="background:${EMAIL_PRIMARY_BLUE};padding:24px;color:#fff;">
-        <h1 style="margin:0;font-size:20px;">New partner application</h1>
+        <h1 style="margin:0;font-size:20px;">New partner request</h1>
         <p style="margin:8px 0 0;font-size:14px;opacity:0.9;">Submitted from ${escapeHtml(SITE_URL)}/partners</p>
       </td>
     </tr>
     <tr>
       <td style="padding:24px;">
         <table width="100%" cellpadding="0" cellspacing="0">
-          <tr><td style="padding:8px 0;color:#6b7280;font-size:14px;width:140px;vertical-align:top;">Name</td><td style="padding:8px 0;color:#111827;font-size:14px;">${escapeHtml(payload.name)}</td></tr>
+          ${payload.name ? `<tr><td style="padding:8px 0;color:#6b7280;font-size:14px;width:140px;vertical-align:top;">Name</td><td style="padding:8px 0;color:#111827;font-size:14px;">${escapeHtml(payload.name)}</td></tr>` : ''}
           <tr><td style="padding:8px 0;color:#6b7280;font-size:14px;vertical-align:top;">Email</td><td style="padding:8px 0;color:#111827;font-size:14px;"><a href="mailto:${escapeHtml(payload.email)}">${escapeHtml(payload.email)}</a></td></tr>
           ${companyLine}
-          <tr><td style="padding:8px 0;color:#6b7280;font-size:14px;vertical-align:top;">I am a</td><td style="padding:8px 0;color:#111827;font-size:14px;">${escapeHtml(audienceLabel)}</td></tr>
-          <tr><td style="padding:8px 0;color:#6b7280;font-size:14px;vertical-align:top;">Reach</td><td style="padding:8px 0;color:#111827;font-size:14px;">${escapeHtml(reachLabel)}</td></tr>
+          ${audienceLabel ? `<tr><td style="padding:8px 0;color:#6b7280;font-size:14px;vertical-align:top;">I am a</td><td style="padding:8px 0;color:#111827;font-size:14px;">${escapeHtml(audienceLabel)}</td></tr>` : ''}
+          ${reachLabel ? `<tr><td style="padding:8px 0;color:#6b7280;font-size:14px;vertical-align:top;">Reach</td><td style="padding:8px 0;color:#111827;font-size:14px;">${escapeHtml(reachLabel)}</td></tr>` : ''}
         </table>
         ${channelsBlock}
         ${messageBlock}
@@ -111,12 +111,12 @@ export async function sendPartnerApplicationEmails(
     </tr>
     <tr>
       <td style="padding:28px 24px;">
-        <p style="margin:0 0 16px;color:#111827;font-size:16px;line-height:1.6;">Hi ${escapeHtml(payload.name.split(' ')[0] || payload.name)},</p>
+        <p style="margin:0 0 16px;color:#111827;font-size:16px;line-height:1.6;">Hello${payload.name ? ' ' + escapeHtml(payload.name.split(' ')[0]) : ''},</p>
         <p style="margin:0 0 16px;color:#111827;font-size:16px;line-height:1.6;">
-          Thanks for applying to the SeaJourney partner program. We have your details and will follow up with commission rates, your referral link, and next steps.
+          Thanks for requesting to join the SeaJourney partner program. Our team will review your request and contact you by email.
         </p>
         <p style="margin:0 0 16px;color:#374151;font-size:15px;line-height:1.6;">
-          Partners earn a share of revenue from people they introduce to SeaJourney — we will confirm the exact percentage when we review your application.
+          If approved, you’ll receive a personal referral link and details of how commission works.
         </p>
         <table width="100%" cellpadding="0" cellspacing="0">
           <tr>
@@ -136,7 +136,7 @@ export async function sendPartnerApplicationEmails(
       from: FROM_EMAIL,
       to: PARTNER_INBOX,
       replyTo: payload.email,
-      subject: `Partner application — ${payload.name}${payload.company?.trim() ? ` (${payload.company.trim()})` : ''}`,
+      subject: `Partner request — ${payload.name || payload.email}${payload.company?.trim() ? ` (${payload.company.trim()})` : ''}`,
       html: internalHtml,
     });
     if (internalError) throw internalError;
@@ -144,7 +144,7 @@ export async function sendPartnerApplicationEmails(
     const { error: confirmError } = await resend.emails.send({
       from: FROM_EMAIL,
       to: payload.email,
-      subject: 'We received your SeaJourney partner application',
+      subject: 'We received your request to join the SeaJourney partner program',
       html: confirmationHtml,
     });
     if (confirmError) {

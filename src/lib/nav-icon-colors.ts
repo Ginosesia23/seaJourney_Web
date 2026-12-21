@@ -22,12 +22,27 @@ export const NAV_GROUP_ICON_HEX: Record<string, string> = {
 
 export function navIconPresentation(
   groupTitle: string,
-  opts?: { isActive?: boolean; isLocked?: boolean; coloredByGroup?: boolean },
+  opts?: {
+    isActive?: boolean;
+    isLocked?: boolean;
+    coloredByGroup?: boolean;
+    uniformColor?: string | null;
+  },
 ): { className: string; style: CSSProperties } {
   if (opts?.isLocked) {
     return {
       className: 'h-4 w-4 shrink-0 opacity-70',
-      style: {},
+      style: opts.uniformColor ? { color: opts.uniformColor } : {},
+    };
+  }
+
+  if (opts?.uniformColor) {
+    return {
+      className: 'h-4 w-4 shrink-0',
+      style: {
+        color: opts.uniformColor,
+        opacity: opts?.isActive ? 1 : 0.82,
+      },
     };
   }
 

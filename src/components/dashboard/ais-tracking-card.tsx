@@ -231,9 +231,9 @@ export function AisTrackingCard({
   if (!eligible) {
     return (
       <VesselPremiumFeatureGate
-        title="Available on Vessel Premium"
+        title="Available on SeaJourney Standard and Plus"
         featureLabel="Live AIS tracking"
-        description="Automatically set daily vessel state from AIS when your vessel is on Premium or Professional."
+        description="Automatically set daily vessel state from AIS on a SeaJourney Standard or Plus vessel plan."
       />
     );
   }

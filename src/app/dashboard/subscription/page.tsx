@@ -5,50 +5,48 @@ import { supabase } from "@/lib/supabaseClient"; // adjust path to wherever you 
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import {
   Check,
   Star,
-  Zap,
   Shield,
   TrendingUp,
   Loader2,
-  XCircle,
   AlertTriangle,
   Download,
   FileText,
   Anchor,
-  Ship,
   Link2,
   UserCog,
   Mail,
   User as UserIcon,
   CreditCard,
-  CalendarDays,
   PauseCircle,
-  ArrowRight,
+  Users,
+  ChevronDown,
   Clock,
 } from 'lucide-react';
-import { motion } from 'framer-motion';
 import { useUser, useSupabase } from '@/supabase';
 import { useDoc } from '@/supabase/database';
-import { hasActiveSubscription, isPersonalPlanPausedForVessel } from '@/supabase/database/subscription-helpers';
+import {
+  canonicalizeVesselTier,
+  hasActiveSubscription,
+  isPersonalPlanPausedForVessel,
+} from '@/supabase/database/subscription-helpers';
 import { crewVesselBoostLabel } from '@/lib/crew-vessel-feature-boost';
 import { useCrewVesselFeatureBoost } from '@/contexts/crew-vessel-feature-boost-context';
 import { useToast } from '@/hooks/use-toast';
 import type { UserProfile } from '@/lib/types';
 import { format } from 'date-fns';
+import { UpcomingInvoiceRow } from '@/components/dashboard/vessel-invoice-preview';
+import { distinctCrew, nextSeatAnniversary } from '@/lib/vessel-seat-period';
 import { createCheckoutSession } from '@/app/actions';
 import { CREW_TRIAL_DISPLAY_LABEL } from '@/lib/stripe-checkout-trials';
-import { Badge } from '@/components/ui/badge';
-import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
+import { track } from '@/lib/analytics';
+import { SeaJourneyPlusIcon } from '@/components/icons/seajourney-plus-icon';
+import { SeaJourneyStandardIcon } from '@/components/icons/seajourney-standard-icon';
+import { SeaJourneyCrewFreeIcon } from '@/components/icons/seajourney-crew-free-icon';
+import { PlanCardLogo } from '@/components/icons/plan-card-logo';
+import { CrewFreeStoreLinks } from '@/components/crew-free-store-links';
 import {
   formatSubscriptionTierLabel,
   resolveDisplayedSubscriptionTier,
@@ -57,6 +55,18 @@ import {
   catalogMonthlyPriceLabel,
   overlayCatalogAndStripePrice,
 } from '@/lib/subscription-tier-pricing';
+import { CREW_FREE_PLAN } from '@/lib/crew-plans';
+import {
+  VESSEL_PLAN_CARDS,
+  vesselCheckoutFieldsFromCard,
+  vesselMonthlyBreakdown,
+  saleTierForVesselPricing,
+} from '@/lib/vessel-plans';
+import {
+  DashboardHeader,
+  DashboardPanel,
+} from '@/components/dashboard/dashboard-home-ui';
+import { Pill, studioTable } from '@/components/admin/ais-monitor/studio';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -67,28 +77,24 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 
 interface Plan {
   name: string;
   price: string;
   priceSuffix: string;
+  priceLine?: string;
   description: string;
   features: string[];
-  icon: typeof Shield;
+  icon: typeof SeaJourneyPlusIcon | typeof SeaJourneyStandardIcon | typeof SeaJourneyCrewFreeIcon;
   color: 'blue' | 'purple' | 'orange' | 'green';
   highlighted?: boolean;
   priceId?: string;
   comingSoon?: boolean;
   availableDate?: string;
   trialLabel?: string;
+  catalogKey?: string;
+  everythingInStandardPlus?: boolean;
+  cta?: string;
 }
 
 // Minimal shape of Stripe price coming from /api/billing
@@ -123,141 +129,84 @@ interface StripeSubscriptionData {
 // Crew plan templates - for individual crew members
 const crewPlanTemplates: Omit<Plan, 'priceId'>[] = [
   {
-    name: 'Crew Standard',
-    price: catalogMonthlyPriceLabel('standard'),
-    priceSuffix: '/ month',
-    trialLabel: CREW_TRIAL_DISPLAY_LABEL,
-    description: 'Essential sea time tracking for maritime professionals.',
-    features: [
-      'Unlimited sea time logging',
-      'Up to 3 vessels',
-      'MCA compliant sea time calculations',
-      'PDF export of digital testimonials',
-      'Direct digital sign-offs',
-    ],
-    icon: Shield,
+    name: CREW_FREE_PLAN.name,
+    catalogKey: CREW_FREE_PLAN.catalogKey,
+    price: CREW_FREE_PLAN.price,
+    priceSuffix: CREW_FREE_PLAN.priceSuffix,
+    description: CREW_FREE_PLAN.description,
+    features: [...CREW_FREE_PLAN.features],
+    icon: SeaJourneyCrewFreeIcon,
     color: 'blue',
   },
   {
-    name: 'Crew Premium',
+    name: 'Crew Paid',
+    catalogKey: 'premium',
     price: catalogMonthlyPriceLabel('premium'),
     priceSuffix: '/ month',
-    description: 'Advanced logging and documentation for career progression.',
+    description: 'All app features for crew without a paying vessel.',
     features: [
-      'All Crew Standard features',
-      'Unlimited vessels',
-      'Passage log book',
+      'Everything in Crew Free',
+      'Personal AIS history and live tracking',
+      'Passage logbook',
       'Bridge watch log',
-      'AIS history import & live tracking',
-      'Multi-format exports (Excel, CSV)',
+      'MCA forms and document generation',
       'Visa tracker',
-      'Request sea time access',
+      'Certificate expiry',
+      'Advanced analytics',
+      'Multi-format exports',
     ],
     highlighted: true,
-    icon: Zap,
+    icon: SeaJourneyPlusIcon,
     color: 'purple',
     trialLabel: CREW_TRIAL_DISPLAY_LABEL,
-  },
-  {
-    name: 'Crew Professional',
-    price: catalogMonthlyPriceLabel('professional'),
-    priceSuffix: '/ month',
-    trialLabel: CREW_TRIAL_DISPLAY_LABEL,
-    description:
-      'Complete maritime career management and certification tracking.',
-    features: [
-      'All Crew Premium features',
-      'Advanced analytics',
-      'GPS passage tracking',
-      'Direct MCA submissions & approvals',
-    ],
-    icon: TrendingUp,
-    color: 'green',
-    comingSoon: true,
   },
 ];
 
-// Vessel plan templates - for vessel accounts
-const vesselPlanTemplates: Omit<Plan, 'priceId'>[] = [
-  {
-    name: 'Vessel Standard',
-    price: catalogMonthlyPriceLabel('vessel_lite'),
-    priceSuffix: '/ month',
-    description: 'Essential vessel management for small operations.',
-    features: [
-      'Single vessel',
-      'Crew management & assignments',
-      'Vessel state tracking',
-      'Digital testimonial approvals',
-      'Crew sea time verification',
-      'Support and feedback',
-    ],
-    icon: Shield,
-    color: 'blue',
-  },
-  {
-    name: 'Vessel Premium',
-    price: catalogMonthlyPriceLabel('vessel_basic'),
-    priceSuffix: '/ month',
-    description: 'Advanced vessel management for growing operations.',
-    features: [
-      'All Standard features',
-      'Passage logbook & tracks map',
-      'AIS history import & live tracking',
-      'Watch schedules',
-      'Advanced crew analytics',
-      'AI form builder',
-      'Onboard crew tracker',
-      'Vessel linked role accounts',
-      'Priority support',
-    ],
-    highlighted: true,
-    icon: Zap,
-    color: 'purple',
-  },
-  {
-    name: 'Vessel Professional',
-    price: catalogMonthlyPriceLabel('vessel_pro'),
-    priceSuffix: '/ month',
-    description: 'Complete vessel management solution.',
-    features: [
-      'All Premium features',
-      'Multiple role assignments',
-      'Generate documents & applications for crew',
-      'End-to-end sign-off cycle: vessel → captain → crew',
-      'Free crew accounts while actively tracking this vessel',
-    ],
-    icon: TrendingUp,
-    color: 'green',
-    comingSoon: false,
-  },
-  {
-    name: 'Vessel Fleet',
-    price: catalogMonthlyPriceLabel('vessel_fleet'),
-    priceSuffix: '/ month',
-    description: 'Enterprise fleet management for large operations.',
-    features: [
-      'Up to 3 vessels (included)',
-      'Unlimited crew members',
-      '£50 per additional vessel',
-      'All Professional features',
-      'Enterprise-grade analytics',
-      'Custom integrations & API access',
-      'Dedicated account manager',
-      '24/7 priority support',
-      'Advanced compliance & security',
-    ],
-    icon: TrendingUp,
-    color: 'orange',
-    comingSoon: false,
-  },
-];
+const vesselPlanTemplates: Omit<Plan, 'priceId'>[] = VESSEL_PLAN_CARDS.map((card) => {
+  const fields = vesselCheckoutFieldsFromCard(card, 'monthly');
+  const isPlus = card.tier === 'vessel_plus';
+  return {
+    ...fields,
+    icon: isPlus ? SeaJourneyPlusIcon : SeaJourneyStandardIcon,
+    color: isPlus ? 'purple' : 'blue',
+  };
+});
+
+function tierMark(tier: string) {
+  const saleTier = saleTierForVesselPricing(tier);
+  if (saleTier === 'vessel_standard' || tier === 'standard') return SeaJourneyStandardIcon;
+  if (saleTier === 'vessel_plus' || ['premium', 'professional', 'pro'].includes(tier)) {
+    return SeaJourneyPlusIcon;
+  }
+  return SeaJourneyCrewFreeIcon;
+}
+
+function PlanLogo({ icon: Icon }: Pick<Plan, 'icon'>) {
+  return (
+    <PlanCardLogo
+      icon={Icon}
+      tone={
+        Icon === SeaJourneyPlusIcon
+          ? 'plus'
+          : Icon === SeaJourneyStandardIcon
+            ? 'standard'
+            : 'free'
+      }
+      className={cn(
+        'size-[50px] rounded-xl',
+        Icon === SeaJourneyCrewFreeIcon ? 'dark:bg-slate-800' : undefined,
+      )}
+      iconClassName="size-8"
+    />
+  );
+}
 
 export default function ManageSubscriptionPage() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isChangingPlan, setIsChangingPlan] = useState<string | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [comparePlans, setComparePlans] = useState(false);
   const [showCancelDialog, setShowCancelDialog] = useState(false);
   const [stripeSubscription, setStripeSubscription] =
     useState<StripeSubscriptionData | null>(null);
@@ -276,7 +225,13 @@ export default function ManageSubscriptionPage() {
     invoicePdf: string | null;
     description: string;
   }>>([]);
+  const [invoiceLoadFailed, setInvoiceLoadFailed] = useState(false);
   const [isLoadingInvoices, setIsLoadingInvoices] = useState(false);
+  const [vesselSeatSnapshot, setVesselSeatSnapshot] = useState<{
+    totalAssigned: number;
+    vesselName: string | null;
+  } | null>(null);
+  const [isLoadingSeats, setIsLoadingSeats] = useState(false);
 
   const { user } = useUser();
   const { supabase } = useSupabase();
@@ -534,23 +489,7 @@ export default function ManageSubscriptionPage() {
     };
   }, [isVesselLinked, userProfileRaw]);
   
-  // Log for debugging
-  useEffect(() => {
-    if (userProfile) {
-      console.log('[SUBSCRIPTION PAGE] User profile loaded:', {
-        userId: userProfile.id,
-        role: userRole,
-        isVesselAccount,
-        isCrewLimited,
-        rawRole: (userProfile as any)?.role,
-      });
-    }
-  }, [userProfile, userRole, isVesselAccount, isCrewLimited]);
-  
-  // Select appropriate plan templates based on role
-  // Filter out Fleet plan for now (not finished yet)
-  const filteredVesselPlans = vesselPlanTemplates.filter(plan => plan.name !== 'Vessel Fleet');
-  const selectedPlanTemplates = isVesselAccount ? filteredVesselPlans : crewPlanTemplates;
+  const selectedPlanTemplates = isVesselAccount ? vesselPlanTemplates : crewPlanTemplates;
 
   // Format subscription tier for display
   const formatTierName = formatSubscriptionTierLabel;
@@ -570,10 +509,26 @@ export default function ManageSubscriptionPage() {
   /** Prefer DB tier for demo/manual accounts; otherwise Stripe when linked. */
   const displayedPlanName = formatSubscriptionTierLabel(displayedTierSlug);
 
+  const vesselPayBreakdown = useMemo(() => {
+    if (!isVesselAccount || !vesselSeatSnapshot) return null;
+    return vesselMonthlyBreakdown(
+      canonicalizeVesselTier(displayedTierSlug || userProfile?.subscriptionTier),
+      vesselSeatSnapshot.totalAssigned,
+    );
+  }, [
+    isVesselAccount,
+    vesselSeatSnapshot,
+    displayedTierSlug,
+    userProfile?.subscriptionTier,
+  ]);
+
   // Check if a plan is the current active plan
   const isCurrentPlan = (planName: string) => {
     if (!userProfile) return false;
     const userTier = displayedTierSlug;
+    if (planName === 'Crew Free') {
+      return userTier === 'free' || userTier === 'crew_limited';
+    }
     const normalizedUserTier = formatSubscriptionTierLabel(userTier).toLowerCase();
     const normalizedPlanName = planName.toLowerCase();
     return (
@@ -583,8 +538,95 @@ export default function ManageSubscriptionPage() {
     );
   };
 
+  // Occupied crew seats for vessel accounts
+  useEffect(() => {
+    if (!isVesselAccount || !user?.id || !supabase) {
+      setVesselSeatSnapshot(null);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingSeats(true);
+
+    void (async () => {
+      try {
+        let vesselId =
+          (userProfileRaw as { active_vessel_id?: string } | null)?.active_vessel_id ?? null;
+        let vesselName: string | null = null;
+
+        if (!vesselId) {
+          const { data: managed } = await supabase
+            .from('vessels')
+            .select('id, name')
+            .eq('vessel_manager_id', user.id)
+            .order('name', { ascending: true })
+            .limit(1)
+            .maybeSingle();
+          vesselId = (managed?.id as string | undefined) ?? null;
+          vesselName = (managed?.name as string | undefined) ?? null;
+        } else {
+          const { data: v } = await supabase
+            .from('vessels')
+            .select('name')
+            .eq('id', vesselId)
+            .maybeSingle();
+          vesselName = (v?.name as string | undefined) ?? null;
+        }
+
+        if (!vesselId) {
+          if (!cancelled) setVesselSeatSnapshot({ totalAssigned: 0, vesselName: null });
+          return;
+        }
+
+        const { data: assignments } = await supabase
+          .from('vessel_assignments')
+          .select('id, user_id, seat_billing_approved')
+          .eq('vessel_id', vesselId)
+          .is('end_date', null);
+
+        const rows = assignments || [];
+        const userIds = [...new Set(rows.map((r) => r.user_id as string))];
+        let vesselRoleIds = new Set<string>();
+        if (userIds.length > 0) {
+          const { data: users } = await supabase
+            .from('users')
+            .select('id, role')
+            .in('id', userIds);
+          vesselRoleIds = new Set(
+            (users || [])
+              .filter((u) => (u.role as string)?.toLowerCase() === 'vessel')
+              .map((u) => u.id as string),
+          );
+        }
+
+        vesselRoleIds.add(user.id);
+        const crewRows = distinctCrew(rows, vesselRoleIds);
+        const billedSeats = crewRows.filter((r) => r.seat_billing_approved).length;
+
+        if (!cancelled) {
+          setVesselSeatSnapshot({
+            totalAssigned: billedSeats,
+            vesselName,
+          });
+        }
+      } catch (e) {
+        console.error('[SUBSCRIPTION PAGE] seat snapshot failed', e);
+        if (!cancelled) setVesselSeatSnapshot(null);
+      } finally {
+        if (!cancelled) setIsLoadingSeats(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isVesselAccount, user?.id, supabase, userProfileRaw]);
+
   // Fetch invoices for vessel accounts
   useEffect(() => {
+    const controller = new AbortController();
+    setInvoices([]);
+    setInvoiceLoadFailed(false);
     const fetchInvoices = async () => {
       if (!isVesselAccount || !user?.id) {
         setInvoices([]);
@@ -596,12 +638,11 @@ export default function ManageSubscriptionPage() {
         // Get auth token
         const { data: { session } } = await supabase.auth.getSession();
         if (!session?.access_token) {
-          console.error('[SUBSCRIPTION PAGE] No session token');
-          setIsLoadingInvoices(false);
-          return;
+          throw new Error('No active session');
         }
 
         const response = await fetch('/api/billing/invoices', {
+          signal: controller.signal,
           headers: {
             'Authorization': `Bearer ${session.access_token}`,
           },
@@ -612,8 +653,11 @@ export default function ManageSubscriptionPage() {
         }
 
         const { invoices: fetchedInvoices } = await response.json();
+        if (controller.signal.aborted) return;
         setInvoices(fetchedInvoices || []);
       } catch (error) {
+        if (controller.signal.aborted) return;
+        setInvoiceLoadFailed(true);
         console.error('[SUBSCRIPTION PAGE] Error fetching invoices:', error);
         toast({
           title: 'Error',
@@ -621,12 +665,13 @@ export default function ManageSubscriptionPage() {
           variant: 'destructive',
         });
       } finally {
-        setIsLoadingInvoices(false);
+        if (!controller.signal.aborted) setIsLoadingInvoices(false);
       }
     };
 
     fetchInvoices();
-  }, [isVesselAccount, user?.id, supabase, toast]);
+    return () => controller.abort();
+  }, [isVesselAccount, user?.id, supabase, toast, stripeSubscription?.subscription?.id]);
 
   // Fetch subscription data and plans via API
   useEffect(() => {
@@ -635,13 +680,8 @@ export default function ManageSubscriptionPage() {
 
       // Wait for user profile to load before determining vessel account status
       if (isProfileLoading || !userProfile) {
-        console.log('[SUBSCRIPTION PAGE] Waiting for user profile to load...');
         return;
       }
-
-      console.log('[SUBSCRIPTION PAGE] User profile loaded:', !!userProfile);
-      console.log('[SUBSCRIPTION PAGE] User role:', userProfile?.role);
-      console.log('[SUBSCRIPTION PAGE] Is vessel account:', isVesselAccount);
 
       try {
         setIsLoading(true);
@@ -679,72 +719,15 @@ export default function ManageSubscriptionPage() {
           typeof tierFromStripe === 'string' ? tierFromStripe : null,
         );
 
-        // Log detailed tier information
-        console.log(`\n========================================`);
-        console.log(`[SUBSCRIPTION PAGE] ${isVesselAccount ? 'VESSEL' : 'CREW'} SUBSCRIPTION TIER DETAILS`);
-        console.log(`========================================`);
-        console.log(`[SUBSCRIPTION PAGE] Total prices received: ${stripePrices.length}`);
-        console.log(`[SUBSCRIPTION PAGE] User role: ${userProfile?.role || 'unknown'}`);
-        console.log(`[SUBSCRIPTION PAGE] Is vessel account: ${isVesselAccount}`);
-        console.log(`[SUBSCRIPTION PAGE] Timestamp: ${new Date().toISOString()}\n`);
-
-        stripePrices.forEach((price, index) => {
-          const amount = price.unit_amount ? (price.unit_amount / 100).toFixed(2) : 'N/A';
-          const currency = price.currency?.toUpperCase() || 'N/A';
-          const interval = price.recurring?.interval || 'one-time';
-          const intervalCount = price.recurring?.interval_count || 1;
-          const tier = price.metadata?.tier || price.metadata?.price_tier || price.nickname || 'unknown';
-          
-          console.log(`--- Tier ${index + 1} ---`);
-          console.log(`  Price ID: ${price.id}`);
-          console.log(`  Tier Name: ${tier}`);
-          console.log(`  Amount: ${currency} ${amount}`);
-          console.log(`  Interval: ${intervalCount} ${interval}(s)`);
-          console.log(`  Nickname: ${price.nickname || 'N/A'}`);
-          console.log(`  Active: ${price.active !== false ? 'Yes' : 'No'}`);
-          console.log(`  Livemode: ${price.livemode ? 'Yes' : 'No'}`);
-          console.log(`  Metadata:`, JSON.stringify(price.metadata || {}, null, 2));
-          if (price.recurring) {
-            console.log(`  Recurring Details:`, {
-              interval: price.recurring.interval,
-              interval_count: price.recurring.interval_count,
-              usage_type: price.recurring.usage_type,
-            });
-          }
-          console.log(``);
-        });
-
-        console.log(`========================================`);
-        console.log(`[SUBSCRIPTION PAGE] End of tier details`);
-        console.log(`========================================\n`);
-
         setStripeSubscription(subscriptionData || null);
-
-        console.log(`[SUBSCRIPTION PAGE] Mapping prices to plan templates...`);
-        console.log(`[SUBSCRIPTION PAGE] Available templates:`, selectedPlanTemplates.map(t => t.name));
 
         const mappedPlans: Plan[] = selectedPlanTemplates.map((template) =>
           overlayCatalogAndStripePrice(template, stripePrices),
         );
 
-        console.log(`[SUBSCRIPTION PAGE] Final mapped plans:`, mappedPlans.map(p => ({
-          name: p.name,
-          price: p.price,
-          priceSuffix: p.priceSuffix,
-          priceId: p.priceId || 'NOT FOUND',
-        })));
-        console.log(`\n`);
-
         setPlans(mappedPlans);
       } catch (error: any) {
-        console.error('[SUBSCRIPTION PAGE] Failed to fetch subscription data:', error);
-        console.error('[SUBSCRIPTION PAGE] Is vessel account:', isVesselAccount);
-        console.error('[SUBSCRIPTION PAGE] User role:', userProfile?.role);
-        console.error('[SUBSCRIPTION PAGE] Error details:', {
-          message: error?.message,
-          type: error?.type,
-          code: error?.code,
-        });
+        console.error('[SUBSCRIPTION PAGE] Failed to fetch subscription data:', error?.message || error);
         
         const errorMessage = error?.message || 'Failed to load subscription information.';
         const isProductIdError = errorMessage.includes('product ID') || errorMessage.includes('not configured');
@@ -765,6 +748,7 @@ export default function ManageSubscriptionPage() {
   }, [user?.email, toast, isVesselAccount, isProfileLoading, userProfile, supabase]);
 
   const handleChangePlan = async (plan: Plan) => {
+    track('subscription_upgrade_tapped', { plan: plan.name, source: 'subscription' });
     if (!plan.priceId) {
       toast({
         title: 'Error',
@@ -790,7 +774,7 @@ export default function ManageSubscriptionPage() {
       toast({
         title: 'Personal plan paused',
         description:
-          'Your personal plan is paused while you are assigned to a vessel. It will resume automatically when you leave.',
+          'Your personal plan is paused while you use vessel coverage. When you are signed off, your own plan resumes on your next billing cycle.',
         variant: 'destructive',
       });
       return;
@@ -824,6 +808,35 @@ export default function ManageSubscriptionPage() {
         }
       } catch (error: any) {
         console.error('Failed to create subscription:', error);
+        toast({
+          title: 'Subscription Failed',
+          description:
+            error.message ||
+            'Failed to create subscription. Please try again.',
+          variant: 'destructive',
+        });
+        setIsChangingPlan(null);
+      }
+      return;
+    }
+
+    // Vessel converting from DB trial (or no Stripe sub yet): checkout with base + seats
+    if (!stripeSubscription?.subscription && isVesselAccount && user?.id && user?.email) {
+      setIsChangingPlan(plan.name);
+      try {
+        const vesselId =
+          (userProfileRaw as { active_vessel_id?: string } | null)?.active_vessel_id ?? null;
+        const { url } = await createCheckoutSession(plan.priceId, user.id, user.email, {
+          vesselId,
+          skipTrial: true,
+        });
+        if (url) {
+          router.push(url);
+        } else {
+          throw new Error('Could not create a checkout session.');
+        }
+      } catch (error: any) {
+        console.error('Failed to create vessel subscription:', error);
         toast({
           title: 'Subscription Failed',
           description:
@@ -1078,8 +1091,8 @@ export default function ManageSubscriptionPage() {
 
   if (isLoading || isProfileLoading) {
     return (
-      <div className="flex items-center justify-center py-24">
-        <Loader2 className="h-10 w-10 animate-spin text-primary" />
+      <div className="flex flex-col items-center justify-center gap-6 py-24">
+        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
       </div>
     );
   }
@@ -1099,6 +1112,23 @@ export default function ManageSubscriptionPage() {
     ? new Date(subscription.current_period_end * 1000)
     : null;
 
+  const annualBase = isVesselAccount && subscription?.items?.data?.some(
+    (item: {price?: {recurring?: {interval?: string}}}) => item.price?.recurring?.interval === 'year',
+  );
+  const seatDate = annualBase
+    ? stripeSubscription?.seatPeriodEnd ?? (subscription?.billing_cycle_anchor
+        ? nextSeatAnniversary(subscription.billing_cycle_anchor, Date.now() / 1000) : null)
+    : subscription?.current_period_end;
+  const seatRenewal = seatDate ? format(new Date(seatDate * 1000), 'd MMM yyyy') : 'the next seat renewal';
+  const showPlans = comparePlans || isFullyCanceled || (!subscription && !vesselManagedBilling);
+  const upcoming = vesselPayBreakdown && !isCancelled && subscription ? {
+    label: annualBase ? 'Estimated monthly seat fees' : 'Estimated next payment',
+    total: annualBase ? vesselPayBreakdown.seatsGbp : vesselPayBreakdown.totalGbp,
+    detail: [
+      ...(!annualBase ? [`£${vesselPayBreakdown.baseGbp.toFixed(2)} base`] : []),
+      `${vesselPayBreakdown.seatCount} crew ${vesselPayBreakdown.seatCount === 1 ? 'seat' : 'seats'} × £${vesselPayBreakdown.seatUnitGbp.toFixed(2)}`,
+    ].join(' + '),
+  } : null;
   const matchedPlan = plans.find((p) => isCurrentPlan(p.name));
   const statusLabel = vesselManagedBilling
     ? 'Paused on vessel'
@@ -1128,6 +1158,27 @@ export default function ManageSubscriptionPage() {
           ? 'amber'
           : 'emerald';
 
+  const statusPillTone =
+    statusTone === 'sky'
+      ? 'sky'
+      : statusTone === 'amber'
+        ? 'amber'
+        : statusTone === 'destructive'
+          ? 'destructive'
+          : 'emerald';
+
+  const displayedPlanTitle = vesselManagedBilling
+    ? 'Crew Limited'
+    : displayedPlanName === 'Free'
+      ? isCrewLimited && !pendingCoverage
+        ? 'Crew Limited'
+        : 'Free'
+      : displayedPlanName.startsWith('Crew') || displayedPlanName.startsWith('Vessel')
+        ? displayedPlanName
+        : isVesselAccount
+          ? `Vessel ${displayedPlanName}`
+          : `Crew ${displayedPlanName}`;
+
   // Vessel-linked secondary account — they don't have their own subscription;
   // the vessel pays. Show a simplified "managed by your vessel" view with
   // the parent vessel's name, the user's role on the vessel, and the
@@ -1153,57 +1204,46 @@ export default function ManageSubscriptionPage() {
     const youLabel = ownFirstName || ownEmail || 'Your account';
     return (
       <div className="flex flex-col gap-6 pb-8">
-        <div className="space-y-5">
-          <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-sky-500/20 bg-gradient-to-br from-sky-500/20 to-blue-600/10">
-              <CreditCard className="h-6 w-6 text-sky-600 dark:text-sky-400" />
-            </div>
-            <div className="space-y-1">
-              <h1 className="text-3xl font-bold tracking-tight">Subscription</h1>
-              <p className="max-w-xl text-muted-foreground">
-                This is a vessel-linked account — billing is handled by the vessel.
-              </p>
-            </div>
-          </div>
-          <Separator />
-        </div>
+        <DashboardHeader
+          icon={CreditCard}
+          breadcrumb="Subscription"
+          title="Subscription"
+          description="This is a vessel-linked account — billing is handled by the vessel."
+        />
 
-        <Card className="overflow-hidden rounded-2xl border-sky-500/25 shadow-sm">
-          <div className="border-b bg-gradient-to-br from-sky-500/10 via-sky-500/5 to-transparent px-6 py-5">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-300">
-              <Link2 className="h-3.5 w-3.5" />
-              Vessel-linked account
-            </div>
-
-            <div className="mt-4 flex items-stretch gap-2 sm:gap-3">
-              <div className="flex min-w-0 flex-1 flex-col items-center gap-1.5 rounded-xl border bg-background/70 p-3 text-center shadow-sm">
-                <div className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-muted text-foreground">
-                  <UserIcon className="h-4 w-4" />
+        <DashboardPanel
+          title="Vessel-linked account"
+          description="Linked to a vessel plan — billing and access are managed by the vessel."
+        >
+          <div className="space-y-4">
+            <div className="flex items-stretch gap-2 sm:gap-3">
+              <div className="flex min-w-0 flex-1 flex-col items-center gap-1.5 rounded-md border border-border bg-muted/40 p-3 text-center">
+                <div className="flex h-8 w-8 flex-none items-center justify-center rounded-md border border-border bg-background text-foreground">
+                  <UserIcon className="h-3.5 w-3.5" />
                 </div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                   You
                 </div>
-                <div className="w-full truncate text-sm font-semibold text-foreground" title={youLabel}>
+                <div
+                  className="w-full truncate text-sm font-medium text-foreground"
+                  title={youLabel}
+                >
                   {youLabel}
                 </div>
-                <Badge variant="outline" className="font-normal">
-                  {linkedRoleLabel}
-                </Badge>
+                <Pill tone="muted">{linkedRoleLabel}</Pill>
               </div>
 
-              <div className="flex flex-col items-center justify-center px-1">
-                <div className="h-px w-6 bg-sky-500/40 sm:w-10" aria-hidden />
-                <div className="my-1 flex h-7 w-7 items-center justify-center rounded-full border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 shadow-sm">
-                  <Link2 className="h-3.5 w-3.5" />
+              <div className="flex flex-col items-center justify-center px-0.5">
+                <div className="h-px w-5 bg-border sm:w-8" aria-hidden />
+                <div className="my-1 flex h-6 w-6 items-center justify-center rounded-md border border-border bg-muted/40 text-muted-foreground">
+                  <Link2 className="h-3 w-3" />
                 </div>
-                <div className="h-px w-6 bg-sky-500/40 sm:w-10" aria-hidden />
+                <div className="h-px w-5 bg-border sm:w-8" aria-hidden />
               </div>
 
-              <div className="flex min-w-0 flex-1 flex-col items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/5 p-3 text-center shadow-sm">
-                <div className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300">
-                  <Ship className="h-4 w-4" />
-                </div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+              <div className="flex min-w-0 flex-1 flex-col items-center gap-1.5 rounded-md border border-border bg-muted/40 p-3 text-center">
+                <PlanLogo icon={tierMark(managerTier)} />
+                <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                   Vessel
                 </div>
                 {isLoadingLinkedInfo && !linkedVesselInfo ? (
@@ -1213,587 +1253,411 @@ export default function ManageSubscriptionPage() {
                   </>
                 ) : (
                   <>
-                    <div className="w-full truncate text-sm font-semibold text-foreground" title={vesselName}>
+                    <div
+                      className="w-full truncate text-sm font-medium text-foreground"
+                      title={vesselName}
+                    >
                       {vesselName}
                     </div>
-                    <Badge variant="secondary" className="font-normal">
-                      {managerPlanLabel}
-                    </Badge>
+                    <Pill tone="sky">{managerPlanLabel}</Pill>
                   </>
                 )}
               </div>
             </div>
 
-            <p className="mt-4 text-center text-xs text-muted-foreground">
+            <p className="text-center text-xs text-muted-foreground">
               This account is linked to{' '}
-              <span className="font-semibold text-foreground">{vesselName}</span>
+              <span className="font-medium text-foreground">{vesselName}</span>
               {vesselType ? (
                 <>
                   {' '}
-                  <span className="inline-flex items-center gap-1 align-middle text-muted-foreground">
+                  <span className="inline-flex items-center gap-1 align-middle">
                     <Anchor className="h-3 w-3" /> {vesselType}
                   </span>
                 </>
               ) : null}
               . Access and billing are handled by the vessel.
             </p>
-          </div>
 
-          <CardContent className="space-y-4 pt-5">
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border bg-muted/30 p-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <div className="rounded-md border border-border bg-muted/40 p-3">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
                   <UserCog className="h-3 w-3" /> Your role
                 </div>
-                <div className="mt-1 text-sm font-semibold text-foreground">
-                  {linkedRoleLabel}
+                <div className="mt-1.5">
+                  <Pill tone="muted">{linkedRoleLabel}</Pill>
                 </div>
               </div>
-              <div className="rounded-xl border bg-muted/30 p-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <div className="rounded-md border border-border bg-muted/40 p-3">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
                   <Shield className="h-3 w-3" /> Paid by
                 </div>
-                <div className="mt-1 truncate text-sm font-semibold text-foreground">
+                <div className="mt-1 truncate text-sm font-medium text-foreground">
                   {vesselName}
                 </div>
-                <div className="text-xs text-muted-foreground">
-                  via the vessel&apos;s {managerPlanLabel} plan
+                <div className="mt-1">
+                  <Pill tone="muted">via {managerPlanLabel}</Pill>
                 </div>
               </div>
             </div>
 
             {(managerName || managerEmail) && (
-              <div className="rounded-xl border bg-background p-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <div className="rounded-md border border-border bg-background p-3">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
                   <Mail className="h-3 w-3" /> Vessel manager
                 </div>
                 <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   {managerName && (
-                    <span className="text-sm font-semibold text-foreground">
+                    <span className="text-sm font-medium text-foreground">
                       {managerName}
                     </span>
                   )}
                   {managerEmail && (
                     <a
                       href={`mailto:${managerEmail}`}
-                      className="text-sm text-sky-700 hover:underline dark:text-sky-300"
+                      className="text-sm text-foreground underline-offset-4 hover:underline"
                     >
                       {managerEmail}
                     </a>
                   )}
                 </div>
-                <p className="mt-1 text-xs text-muted-foreground">
+                <p className="mt-1.5 text-xs text-muted-foreground">
                   Contact the vessel manager to change your access or unlink this account.
                 </p>
               </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </DashboardPanel>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-8 pb-8">
-      {/* Header */}
-      <div className="space-y-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-sky-500/20 bg-gradient-to-br from-sky-500/20 to-blue-600/10">
-              <CreditCard className="h-6 w-6 text-sky-600 dark:text-sky-400" />
-            </div>
-            <div className="space-y-1">
-              <h1 className="text-3xl font-bold tracking-tight">Subscription</h1>
-              <p className="max-w-xl text-muted-foreground">
-                Your plan, next payment, and billing options in one place.
-              </p>
-            </div>
-          </div>
-          {!isCancelled && subscription && (
-            <Button
-              variant="outline"
-              className="rounded-xl shrink-0"
-              onClick={() =>
-                document.getElementById('available-plans')?.scrollIntoView({ behavior: 'smooth' })
-              }
-            >
-              Change plan
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </Button>
-          )}
-        </div>
-        <Separator />
-      </div>
+    <div className="flex flex-col gap-6 pb-8">
+      <DashboardHeader
+        icon={CreditCard}
+        breadcrumb="Subscription"
+        title="Subscription"
+      />
 
-      {/* Current plan hero */}
-      <Card className="overflow-hidden rounded-2xl border-sky-500/20 shadow-sm">
-        <div className="border-b bg-gradient-to-br from-sky-500/10 via-transparent to-blue-600/5 px-6 py-6 sm:px-8">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="space-y-3">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-sky-700 dark:text-sky-300">
-                Current plan
-              </p>
-              <div className="flex flex-wrap items-center gap-3">
-                <h2 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
-                  {vesselManagedBilling
-                    ? 'Crew Limited'
-                    : displayedPlanName === 'Free'
-                      ? isCrewLimited && !pendingCoverage
-                        ? 'Crew Limited'
-                        : 'Free'
-                      : displayedPlanName.startsWith('Crew') ||
-                          displayedPlanName.startsWith('Vessel')
-                        ? displayedPlanName
-                        : isVesselAccount
-                          ? `Vessel ${displayedPlanName}`
-                          : `Crew ${displayedPlanName}`}
-                </h2>
-                <span
-                  className={cn(
-                    'inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold',
-                    statusTone === 'emerald' &&
-                      'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300',
-                    statusTone === 'amber' &&
-                      'border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200',
-                    statusTone === 'sky' &&
-                      'border-sky-500/30 bg-sky-500/10 text-sky-800 dark:text-sky-300',
-                    statusTone === 'destructive' &&
-                      'border-destructive/30 bg-destructive/10 text-destructive',
+      <DashboardPanel title="Current plan">
+        <div className="flex flex-col gap-4 sm:flex-row sm:justify-between">
+          <div className="min-w-0 space-y-2">
+            <div className="flex items-center gap-3">
+              <PlanLogo icon={tierMark(vesselManagedBilling ? "crew_limited" : displayedTierSlug)} />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-xl font-semibold tracking-tight">{displayedPlanTitle}</h2>
+                  <Pill tone={statusPillTone}>{statusLabel}</Pill>
+                </div>
+                <p className="break-words text-sm text-muted-foreground">
+                  {isVesselAccount && vesselSeatSnapshot?.vesselName
+                    ? vesselSeatSnapshot.vesselName
+                    : user?.email}
+                  {subscription && !isCancelled && !vesselManagedBilling && currentPeriodEnd && !upcoming && (
+                    <> · {annualBase ? 'Annual base renews' : 'Renews'} {format(currentPeriodEnd, 'd MMM yyyy')}</>
                   )}
-                >
-                  {statusLabel}
-                </span>
+                </p>
               </div>
-              {matchedPlan?.description && !vesselManagedBilling && (
-                <p className="max-w-2xl text-sm text-muted-foreground">
-                  {matchedPlan.description}
-                </p>
-              )}
-              {vesselManagedBilling && pausedPersonalPlan && (
-                <p className="max-w-2xl text-sm text-muted-foreground">
-                  Using vessel access while assigned to{' '}
-                  <span className="font-medium text-foreground">
-                    {pausedVesselName || 'a vessel'}
-                  </span>
-                  . Your {formatTierName(pausedPersonalPlan.tier)} plan is paused and will resume
-                  when you leave.
-                </p>
-              )}
-              {vesselManagedBilling && isCrewLimited && !pausedPersonalPlan && (
-                <p className="max-w-2xl text-sm text-muted-foreground">
-                  This account is covered by a vessel plan. You can still upgrade to your own personal
-                  crew subscription below.
-                </p>
-              )}
-              {vesselFeatureBoostLabel && vesselManagedBilling && (
-                <p className="max-w-2xl text-sm text-emerald-700 dark:text-emerald-400">
-                  {vesselFeatureBoostLabel} active via{' '}
-                  <span className="font-medium">{boostVesselName || 'your current vessel'}</span>
-                  . When you leave that assignment, access returns to your personal plan tier.
-                </p>
-              )}
             </div>
-            {matchedPlan && !vesselManagedBilling && (
-              <div className="rounded-2xl border bg-background/80 px-5 py-4 text-right shadow-sm backdrop-blur-sm">
-                <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  Price
-                </p>
-                <p className="mt-1 text-3xl font-bold tracking-tight text-foreground">
-                  {matchedPlan.price}
-                </p>
-                <p className="text-sm text-muted-foreground">{matchedPlan.priceSuffix}</p>
-              </div>
+            {vesselManagedBilling && isCrewLimited && !pausedPersonalPlan && (
+              <p className="max-w-2xl text-sm text-muted-foreground">
+                This account is covered by a vessel plan. You can still upgrade to your own personal
+                crew subscription below.
+              </p>
+            )}
+            {vesselFeatureBoostLabel && vesselManagedBilling && (
+              <p className="max-w-2xl text-sm text-emerald-600">
+                {vesselFeatureBoostLabel} active via{' '}
+                <span className="font-medium">{boostVesselName || 'your current vessel'}</span>. When
+                you leave that assignment, access returns to your personal plan tier.
+              </p>
             )}
           </div>
+          {isVesselAccount && !isCancelled ? (
+            <div className="shrink-0 sm:text-right">
+              {isLoadingSeats ? (
+                <p className="text-sm text-muted-foreground">Loading crew seats…</p>
+              ) : !upcoming && vesselSeatSnapshot ? (
+                <p className="text-sm text-muted-foreground">{vesselSeatSnapshot.totalAssigned} crew seats approved</p>
+              ) : null}
+            </div>
+          ) : !isVesselAccount && matchedPlan && !vesselManagedBilling && !isCancelled ? (
+            <p className="text-lg font-semibold tabular-nums">
+              {matchedPlan.price} <span className="text-sm font-normal text-muted-foreground">{matchedPlan.priceSuffix}</span>
+            </p>
+          ) : null}
         </div>
-
-        <CardContent className="grid gap-4 p-6 sm:grid-cols-3 sm:p-8">
-          <div className="rounded-xl border bg-muted/20 p-4">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              <CalendarDays className="h-3.5 w-3.5" />
-              {isScheduledToCancelAtPeriodEnd
-                ? 'Access until'
-                : isFullyCanceled
-                  ? 'Ended'
-                  : 'Next payment'}
+        {upcoming && vesselPayBreakdown && !isLoadingSeats && (
+          <dl className="mt-5 grid grid-cols-2 gap-y-4 rounded-xl bg-slate-50 py-4 dark:bg-slate-800/60 lg:grid-cols-3">
+            <div className="px-4">
+              <dt className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                <Clock className="size-4" /> Next renewal
+              </dt>
+              <dd className="mt-2 text-lg font-semibold tracking-tight">
+                {currentPeriodEnd ? format(currentPeriodEnd, 'd MMM yyyy') : 'Pending'}
+              </dd>
+              <dd className="text-xs text-muted-foreground">{annualBase ? 'Annual base plan' : 'Monthly plan'}</dd>
             </div>
-            <p className="mt-2 text-lg font-semibold text-foreground">
-              {currentPeriodEnd
-                ? format(currentPeriodEnd, 'd MMM yyyy')
-                : vesselManagedBilling
-                  ? 'Covered by vessel'
-                  : '—'}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {isScheduledToCancelAtPeriodEnd
-                ? 'Then moves to Free'
-                : isFullyCanceled
-                  ? 'Subscribe again to restore access'
-                  : currentPeriodEnd
-                    ? 'Billing period renews on this date'
-                    : vesselManagedBilling
-                      ? 'No personal charge while paused'
-                      : pendingCoverage
-                        ? 'Personal billing continues until the vessel approves'
-                      : 'No active Stripe billing date'}
-            </p>
-          </div>
-
-          <div className="rounded-xl border bg-muted/20 p-4">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              <CreditCard className="h-3.5 w-3.5" />
-              Billing
+            <div className="border-l px-4">
+              <dt className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                <Users className="size-4" /> Crew seats
+              </dt>
+              <dd className="mt-2 text-lg font-semibold tabular-nums">{vesselPayBreakdown.seatCount} approved</dd>
+              <dd className="text-xs text-muted-foreground">£{vesselPayBreakdown.seatUnitGbp.toFixed(2)} per seat / month</dd>
             </div>
-            <p className="mt-2 text-lg font-semibold text-foreground">
-              {vesselManagedBilling
-                ? 'Paused'
-                : isFullyCanceled
-                  ? 'Ended'
-                  : isScheduledToCancelAtPeriodEnd
-                    ? 'Cancels at period end'
-                    : subscription
-                      ? 'Monthly'
-                      : isCrewLimited && !pendingCoverage
-                        ? 'Vessel-paid'
-                        : pendingCoverage
-                          ? 'Personal'
-                        : 'None'}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {vesselManagedBilling && pausedPersonalPlan
-                ? `Resumes as ${formatTierName(pausedPersonalPlan.tier)}`
-                : pendingCoverage
-                  ? 'Waiting on vessel approval'
-                : isVesselAccount
-                  ? 'Vessel subscription'
-                  : 'Crew subscription'}
-            </p>
-          </div>
-
-          <div className="rounded-xl border bg-muted/20 p-4">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              <Shield className="h-3.5 w-3.5" />
-              Account
+            <div className="col-span-2 border-t px-4 pt-4 lg:col-span-1 lg:border-l lg:border-t-0 lg:pt-0">
+              <dt className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                <CreditCard className="size-4" /> {upcoming.label}
+              </dt>
+              <dd className="mt-2 text-lg font-semibold tabular-nums text-sky-700 dark:text-sky-300">£{upcoming.total.toFixed(2)}</dd>
+              <dd className="text-xs text-muted-foreground">{upcoming.detail}</dd>
             </div>
-            <p className="mt-2 text-lg font-semibold capitalize text-foreground">
-              {isVesselAccount ? 'Vessel' : userRole || 'Crew'}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {user?.email || 'Signed-in account'}
-            </p>
-          </div>
-        </CardContent>
-
-        {(isScheduledToCancelAtPeriodEnd || isFullyCanceled || vesselManagedBilling || pendingCoverage) && (
-          <div className="space-y-3 border-t px-6 py-5 sm:px-8">
-            {pendingCoverage && (
-              <div className="flex items-start gap-3 rounded-xl border border-amber-500/25 bg-amber-500/5 p-4">
-                <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                <div className="text-sm">
-                  <p className="font-medium text-foreground">Waiting for vessel approval</p>
-                  <p className="mt-1 text-muted-foreground">
-                    You asked to use {pendingCoverage.vesselName}&apos;s subscription. Your personal
-                    plan stays active until the vessel account approves the request.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {vesselManagedBilling && pausedPersonalPlan && (
-              <div className="flex items-start gap-3 rounded-xl border border-sky-500/25 bg-sky-500/5 p-4">
-                <PauseCircle className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300" />
-                <div className="text-sm">
-                  <p className="font-medium text-foreground">Personal plan paused</p>
-                  <p className="mt-1 text-muted-foreground">
-                    Your {formatTierName(pausedPersonalPlan.tier)} plan is on hold while you work on{' '}
-                    {pausedVesselName || 'this vessel'}. You will not be billed for it, and it will
-                    resume automatically when your assignment ends.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {isScheduledToCancelAtPeriodEnd && currentPeriodEnd && (
-              <div className="flex flex-col gap-3 rounded-xl border border-amber-500/25 bg-amber-500/5 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-start gap-3">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                  <div className="text-sm">
-                    <p className="font-medium text-foreground">Cancellation scheduled</p>
-                    <p className="mt-1 text-muted-foreground">
-                      You keep access until {format(currentPeriodEnd, 'd MMM yyyy')}. Resume to keep
-                      billing past that date.
-                    </p>
-                  </div>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleResumeSubscription}
-                  className="rounded-xl shrink-0 self-start sm:self-center"
-                >
-                  Resume subscription
-                </Button>
-              </div>
-            )}
-
-            {isFullyCanceled && (
-              <div className="flex flex-col gap-3 rounded-xl border bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="text-sm">
-                  <p className="font-medium text-foreground">Subscription ended</p>
-                  <p className="mt-1 text-muted-foreground">
-                    There is no active Stripe subscription to resume. Choose a plan below to continue.
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  className="rounded-xl shrink-0"
-                  onClick={() =>
-                    document.getElementById('available-plans')?.scrollIntoView({ behavior: 'smooth' })
-                  }
-                >
-                  View plans
-                </Button>
-              </div>
+          </dl>
+        )}
+        {upcoming && !isLoadingSeats && (
+          <p className="mt-3 text-sm text-muted-foreground">
+            {annualBase
+              ? `Approved crew seats renew on ${seatRenewal}, separately from the annual base plan.`
+              : `Approve current crew on the crew page to add their seats from ${seatRenewal}. Unapproved assigned crew are not billed.`}
+          </p>
+        )}
+        {(subscription || vesselManagedBilling) && !isCancelled && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+            <Button size="sm" variant="outline" aria-expanded={comparePlans} aria-controls="available-plans"
+              onClick={() => setComparePlans(open => !open)}>
+              {comparePlans ? 'Hide plans' : vesselManagedBilling ? 'View plans' : 'Change plan'}
+              <ChevronDown className={cn('ml-2 h-4 w-4', comparePlans && 'rotate-180')} />
+            </Button>
+            {subscription && !vesselManagedBilling && (
+              <button type="button" onClick={() => setShowCancelDialog(true)}
+                className="py-1 text-sm text-muted-foreground hover:text-destructive hover:underline">
+                Cancel subscription
+              </button>
             )}
           </div>
         )}
-      </Card>
+      </DashboardPanel>
 
-      {/* Invoices — vessel accounts */}
-      {isVesselAccount && (
-        <Card className="rounded-2xl shadow-sm">
-          <CardHeader>
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-sky-500/20 bg-sky-500/10">
-                <FileText className="h-5 w-5 text-sky-700 dark:text-sky-300" />
-              </div>
-              <div>
-                <CardTitle>Invoices & receipts</CardTitle>
-                <CardDescription>
-                  Download invoices for your vessel subscription payments
-                </CardDescription>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent>
-            {isLoadingInvoices ? (
-              <div className="flex items-center justify-center py-10">
-                <Loader2 className="h-6 w-6 animate-spin text-primary" />
-              </div>
-            ) : invoices.length === 0 ? (
-              <div className="rounded-xl border border-dashed px-6 py-10 text-center text-muted-foreground">
-                <FileText className="mx-auto mb-3 h-10 w-10 opacity-40" />
-                <p className="font-medium text-foreground">No invoices yet</p>
-                <p className="mt-1 text-sm">
-                  Invoices appear here once your vessel subscription has been billed.
+      {(isScheduledToCancelAtPeriodEnd ||
+        isFullyCanceled ||
+        vesselManagedBilling ||
+        pendingCoverage) && (
+        <div className="space-y-3">
+          {pendingCoverage && (
+            <div className="flex items-start gap-3 rounded-md border border-border bg-muted/30 p-3">
+              <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <div className="text-sm">
+                <p className="font-medium text-foreground">Waiting for vessel approval</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  You asked to use {pendingCoverage.vesselName}&apos;s subscription. Your personal
+                  plan stays active until the vessel account approves the request.
                 </p>
               </div>
-            ) : (
-              <div className="overflow-hidden rounded-xl border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Invoice #</TableHead>
-                      <TableHead>Date</TableHead>
-                      <TableHead>Period</TableHead>
-                      <TableHead>Amount</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {invoices.map((invoice) => (
-                      <TableRow key={invoice.id}>
-                        <TableCell className="font-medium">
-                          {invoice.number || invoice.id.slice(-8)}
-                        </TableCell>
-                        <TableCell>
-                          {format(new Date(invoice.date), 'd MMM yyyy')}
-                        </TableCell>
-                        <TableCell>
-                          {invoice.periodStart && invoice.periodEnd ? (
-                            <span className="text-sm text-muted-foreground">
-                              {format(new Date(invoice.periodStart), 'd MMM')} –{' '}
-                              {format(new Date(invoice.periodEnd), 'd MMM yyyy')}
-                            </span>
-                          ) : (
-                            <span className="text-sm text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {new Intl.NumberFormat('en-GB', {
-                            style: 'currency',
-                            currency: invoice.currency.toUpperCase(),
-                          }).format(invoice.amount / 100)}
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={
-                              invoice.status === 'paid'
-                                ? 'default'
-                                : invoice.status === 'open'
-                                  ? 'secondary'
-                                  : 'destructive'
-                            }
-                            className="rounded-xl capitalize"
-                          >
-                            {invoice.status}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {invoice.invoicePdf || invoice.hostedInvoiceUrl ? (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => {
-                                const url = invoice.invoicePdf || invoice.hostedInvoiceUrl;
-                                if (url) window.open(url, '_blank');
-                              }}
-                              className="rounded-xl"
-                            >
-                              <Download className="mr-2 h-4 w-4" />
-                              Download
-                            </Button>
-                          ) : (
-                            <span className="text-sm text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+            </div>
+          )}
+
+          {vesselManagedBilling && pausedPersonalPlan && (
+            <div className="flex items-start gap-3 rounded-md border border-border bg-muted/30 p-3">
+              <PauseCircle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+              <div className="text-sm">
+                <p className="font-medium text-foreground">Personal plan paused</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Your {formatTierName(pausedPersonalPlan.tier)} plan is on hold while you use
+                  coverage on {pausedVesselName || 'this vessel'}. You will not be billed for it.
+                  When you are signed off, your own plan resumes on your next billing cycle.
+                </p>
               </div>
-            )}
-          </CardContent>
-        </Card>
+            </div>
+          )}
+
+          {isScheduledToCancelAtPeriodEnd && currentPeriodEnd && (
+            <div className="flex flex-col gap-3 rounded-md border border-border bg-muted/30 p-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <div className="text-sm">
+                  <p className="font-medium text-foreground">Cancellation scheduled</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    You keep access until {format(currentPeriodEnd, 'd MMM yyyy')}. Resume to keep
+                    billing past that date.
+                  </p>
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleResumeSubscription}
+                className="h-8 shrink-0 self-start rounded-md text-xs sm:self-center"
+              >
+                Resume subscription
+              </Button>
+            </div>
+          )}
+
+          {isFullyCanceled && (
+            <div className="flex flex-col gap-3 rounded-md border border-border bg-muted/40 p-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-sm">
+                <p className="font-medium text-foreground">Subscription ended</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  There is no active Stripe subscription to resume. Choose a plan below to continue.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                className="h-8 shrink-0 rounded-md text-xs"
+                onClick={() =>
+                  document.getElementById('available-plans')?.scrollIntoView({ behavior: 'smooth' })
+                }
+              >
+                View plans
+              </Button>
+            </div>
+          )}
+        </div>
       )}
 
-      {/* Available plans */}
-      <div id="available-plans" className="space-y-5">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight text-foreground">
-            {vesselManagedBilling ? 'Plans' : 'Change plan'}
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {vesselManagedBilling
-              ? 'Your personal plan stays paused while you are on a vessel Professional plan.'
-              : isVesselAccount
-                ? 'Compare vessel plans and switch when you need more capacity.'
-                : 'Compare crew plans and switch when you are ready.'}
-          </p>
-        </div>
+      <div id="available-plans" hidden={!showPlans} className="scroll-mt-24" role="region" aria-label="Available plans">
+        {showPlans && (
+          <div
+            className={cn(
+              'grid gap-4 md:grid-cols-2',
+              isVesselAccount ? 'mx-auto max-w-4xl lg:grid-cols-2' : 'lg:grid-cols-2',
+            )}
+          >
+            {plans.map((plan) => {
+              const isCurrent = isCurrentPlan(plan.name) && !vesselManagedBilling;
+              const planLocked = vesselManagedBilling;
 
-        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {plans.map((plan, index) => {
-            const Icon = plan.icon;
-            const isCurrent = isCurrentPlan(plan.name) && !vesselManagedBilling;
-            const planLocked = vesselManagedBilling;
-
-            return (
-              <motion.div
-                key={plan.name}
-                initial={{ opacity: 0, y: 16 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.35, delay: index * 0.06 }}
-              >
-                <Card
+              return (
+                <div
+                  key={plan.name}
                   className={cn(
-                    'flex h-full flex-col rounded-2xl border shadow-sm transition-colors',
-                    isCurrent
-                      ? 'border-sky-500/40 ring-2 ring-sky-500/20'
-                      : 'hover:border-sky-500/25',
+                    'flex h-full flex-col rounded-md border border-border bg-background transition-colors',
+                    isCurrent && 'ring-1 ring-border',
                   )}
                 >
-                  <CardHeader className="space-y-4 pb-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-sky-500/20 bg-sky-500/10">
-                        <Icon className="h-5 w-5 text-sky-700 dark:text-sky-300" />
+                  <div className="space-y-3 border-b border-border p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <PlanLogo icon={plan.icon} />
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-medium leading-tight">{plan.name}</h3>
+                          {isVesselAccount ? (
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">
+                              {plan.color === 'purple' ? 'Full vessel suite' : 'Core vessel tools'}
+                            </p>
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="flex flex-wrap justify-end gap-1.5">
-                        {isCurrent && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
-                            <Check className="h-3 w-3" />
-                            Current
-                          </span>
-                        )}
-                        {plan.comingSoon && (
-                          <span className="inline-flex rounded-full border border-border bg-muted px-2.5 py-1 text-[11px] font-semibold text-muted-foreground">
-                            Coming soon
-                          </span>
-                        )}
-                        {plan.highlighted && !isCurrent && !plan.comingSoon && !isVesselAccount && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-800 dark:text-sky-300">
-                            <Star className="h-3 w-3 fill-current" />
-                            Popular
-                          </span>
-                        )}
-                      </div>
+                      {plan.priceLine ? (
+                        <div className="shrink-0 text-right">
+                          <p className="font-mono text-lg font-medium tabular-nums tracking-tight">{plan.price}</p>
+                          <p className="text-[11px] text-muted-foreground">{plan.priceSuffix}</p>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap justify-end gap-1.5">
+                          {isCurrent && (
+                            <Pill tone="emerald">
+                              <Check className="mr-0.5 h-2.5 w-2.5" />
+                              Current
+                            </Pill>
+                          )}
+                          {plan.comingSoon && <Pill tone="muted">Coming soon</Pill>}
+                          {plan.highlighted && !isVesselAccount && !isCurrent && !plan.comingSoon && (
+                            <Pill tone="sky">
+                              <Star className="mr-0.5 h-2.5 w-2.5 fill-current" />
+                              Popular
+                            </Pill>
+                          )}
+                        </div>
+                      )}
                     </div>
 
-                    <div>
-                      <CardTitle className="text-xl">{plan.name}</CardTitle>
-                      <div className="mt-3 flex items-baseline gap-1.5">
-                        <span className="text-3xl font-bold tracking-tight">{plan.price}</span>
-                        <span className="text-sm text-muted-foreground">{plan.priceSuffix}</span>
+                    {plan.priceLine && (isCurrent || plan.comingSoon) ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {isCurrent && (
+                          <Pill tone="emerald">
+                            <Check className="mr-0.5 h-2.5 w-2.5" />
+                            Current
+                          </Pill>
+                        )}
+                        {plan.comingSoon && <Pill tone="muted">Coming soon</Pill>}
                       </div>
+                    ) : null}
+
+                    <div>
+                      {plan.priceLine ? (
+                        <p className="text-sm font-medium leading-snug">{plan.priceLine}</p>
+                      ) : (
+                        <div className="mt-2 flex items-baseline gap-1.5">
+                          <span className="font-mono text-2xl font-medium tabular-nums tracking-tight">
+                            {plan.price}
+                          </span>
+                          <span className="text-xs text-muted-foreground">{plan.priceSuffix}</span>
+                        </div>
+                      )}
                       {plan.trialLabel &&
                         isCrewLimited &&
                         !vesselManagedBilling &&
                         !pendingCoverage &&
                         plan.priceId &&
                         !plan.comingSoon && (
-                          <p className="mt-2 text-sm font-medium text-emerald-700 dark:text-emerald-400">
+                          <p className="mt-1.5 text-xs font-medium text-emerald-600">
                             {plan.trialLabel}
                           </p>
                         )}
-                      <CardDescription className="mt-3 text-sm leading-relaxed">
+                      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
                         {plan.description}
-                      </CardDescription>
+                      </p>
                     </div>
-                  </CardHeader>
+                  </div>
 
-                  <CardContent className="flex-1 border-t pt-5">
-                    <ul className="space-y-3 text-sm">
-                      {plan.features.map((feature) => (
-                        <li key={feature} className="flex items-start gap-2.5">
-                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sky-500/10 text-sky-700 dark:text-sky-300">
-                            <Check className="h-3 w-3" />
-                          </span>
-                          <span className="text-foreground/90">{feature}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </CardContent>
+                  <ul className="flex-1 space-y-2 px-4 py-4 text-xs">
+                    {plan.everythingInStandardPlus ? (
+                      <li className="font-medium text-foreground">Everything in Standard, plus:</li>
+                    ) : null}
+                    {plan.features.map((feature) => (
+                      <li key={feature} className="flex items-start gap-2">
+                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                        <span className="leading-snug text-foreground/90">{feature}</span>
+                      </li>
+                    ))}
+                  </ul>
 
-                  <CardFooter className="pt-2">
+                  <div className="border-t border-border p-4 pt-2">
+                    {plan.catalogKey === 'free' ? (
+                      <CrewFreeStoreLinks
+                        className="mb-3"
+                        noteClassName="text-muted-foreground"
+                        buttonClassName="h-8 rounded-md border-border bg-muted/40 text-xs text-foreground hover:bg-muted"
+                      />
+                    ) : null}
                     {isCurrent ? (
-                      <Button disabled className="h-11 w-full rounded-xl">
+                      <Button disabled className="h-8 w-full rounded-md text-xs">
                         Current plan
                       </Button>
                     ) : plan.comingSoon ? (
-                      <Button disabled variant="outline" className="h-11 w-full rounded-xl">
+                      <Button disabled variant="outline" className="h-8 w-full rounded-md text-xs">
                         Available later {plan.availableDate || '2026'}
                       </Button>
                     ) : planLocked ? (
-                      <Button disabled variant="outline" className="h-11 w-full rounded-xl">
+                      <Button disabled variant="outline" className="h-8 w-full rounded-md text-xs">
                         Unavailable while paused
+                      </Button>
+                    ) : plan.catalogKey === 'free' ? (
+                      <Button disabled variant="outline" className="h-8 w-full rounded-md text-xs">
+                        Cancel Paid to return to Free
                       </Button>
                     ) : (
                       <Button
                         onClick={() => handleChangePlan(plan)}
                         disabled={!plan.priceId || isChangingPlan === plan.name}
-                        className={cn(
-                          'h-11 w-full rounded-xl',
-                          plan.highlighted
-                            ? 'bg-sky-600 text-white hover:bg-sky-700'
-                            : '',
-                        )}
+                        className="h-8 w-full rounded-md text-xs"
                         variant={plan.highlighted ? 'default' : 'outline'}
                       >
                         {isChangingPlan === plan.name ? (
                           <>
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                            <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
                             Changing…
                           </>
                         ) : (
@@ -1801,39 +1665,115 @@ export default function ManageSubscriptionPage() {
                         )}
                       </Button>
                     )}
-                  </CardFooter>
-                </Card>
-              </motion.div>
-            );
-          })}
-        </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {/* Cancel */}
-      {subscription && !isCancelled && !vesselManagedBilling && (
-        <Card className="rounded-2xl border-destructive/20 shadow-sm">
-          <CardHeader>
-            <CardTitle className="text-base text-destructive">Cancel subscription</CardTitle>
-            <CardDescription>
-              You keep access until the end of your billing period
-              {currentPeriodEnd ? ` (${format(currentPeriodEnd, 'd MMM yyyy')})` : ''}.
-            </CardDescription>
-          </CardHeader>
-          <CardFooter>
-            <Button
-              variant="outline"
-              onClick={() => setShowCancelDialog(true)}
-              className="rounded-xl border-destructive/40 text-destructive hover:bg-destructive/5 hover:text-destructive"
-            >
-              <XCircle className="mr-2 h-4 w-4" />
-              Cancel subscription
-            </Button>
-          </CardFooter>
-        </Card>
+      {isVesselAccount && (
+        <DashboardPanel
+          title="Invoices & receipts"
+          flush
+        >
+          <UpcomingInvoiceRow key={user?.id} vessel={vesselSeatSnapshot?.vesselName ?? null} />
+          {isLoadingInvoices ? (
+            <div className="flex items-center justify-center py-10">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : invoiceLoadFailed ? (
+            <p role="alert" className="p-5 text-sm text-muted-foreground">Invoices are unavailable. Refresh this page to try again.</p>
+          ) : invoices.length === 0 ? (
+            <div className="px-4 py-10 text-center">
+              <FileText className="mx-auto mb-2 h-8 w-8 text-muted-foreground/40" />
+              <p className="text-sm font-medium text-foreground">No invoices yet</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Invoices appear here once your vessel subscription has been billed.
+              </p>
+            </div>
+          ) : (
+            <div className={studioTable.wrap}>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className={studioTable.headRow}>
+                    <th className={`${studioTable.head} px-4 text-left`}>Invoice #</th>
+                    <th className={`${studioTable.head} px-4 text-left`}>Date</th>
+                    <th className={`${studioTable.head} px-4 text-left`}>Period</th>
+                    <th className={`${studioTable.head} px-4 text-left`}>Amount</th>
+                    <th className={`${studioTable.head} px-4 text-left`}>Status</th>
+                    <th className={`${studioTable.head} px-4 text-right`}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {invoices.map((invoice) => (
+                    <tr key={invoice.id} className={studioTable.row}>
+                      <td className={`${studioTable.cell} px-4 font-medium`}>
+                        {invoice.number || invoice.id.slice(-8)}
+                      </td>
+                      <td className={`${studioTable.cell} px-4 text-xs tabular-nums text-muted-foreground`}>
+                        {format(new Date(invoice.date), 'd MMM yyyy')}
+                      </td>
+                      <td className={`${studioTable.cell} px-4 text-xs text-muted-foreground`}>
+                        {invoice.periodStart && invoice.periodEnd ? (
+                          <>
+                            {format(new Date(invoice.periodStart), 'd MMM')} –{' '}
+                            {format(new Date(invoice.periodEnd), 'd MMM yyyy')}
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className={`${studioTable.cell} px-4 font-mono text-xs tabular-nums`}>
+                        {new Intl.NumberFormat('en-GB', {
+                          style: 'currency',
+                          currency: invoice.currency.toUpperCase(),
+                        }).format(invoice.amount / 100)}
+                      </td>
+                      <td className={`${studioTable.cell} px-4`}>
+                        <Pill
+                          tone={
+                            invoice.status === 'paid'
+                              ? 'emerald'
+                              : invoice.status === 'open'
+                                ? 'muted'
+                                : 'destructive'
+                          }
+                          className="capitalize"
+                        >
+                          {invoice.status}
+                        </Pill>
+                      </td>
+                      <td className={`${studioTable.cell} px-4 text-right`}>
+                        {invoice.invoicePdf || invoice.hostedInvoiceUrl ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              const url = invoice.invoicePdf || invoice.hostedInvoiceUrl;
+                              if (url) window.open(url, '_blank');
+                            }}
+                            className="h-8 rounded-md text-xs"
+                          >
+                            <Download className="mr-1.5 h-3.5 w-3.5" />
+                            Download
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </DashboardPanel>
       )}
 
       <AlertDialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>
-        <AlertDialogContent className="rounded-2xl">
+        <AlertDialogContent className="rounded-md">
           <AlertDialogHeader>
             <AlertDialogTitle>Cancel subscription?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -1845,11 +1785,11 @@ export default function ManageSubscriptionPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="rounded-xl">Keep subscription</AlertDialogCancel>
+            <AlertDialogCancel className="rounded-md">Keep subscription</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleCancelSubscription}
               disabled={isCancelling}
-              className="rounded-xl bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              className="rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {isCancelling ? (
                 <>

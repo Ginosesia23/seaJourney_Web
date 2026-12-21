@@ -12,7 +12,7 @@ export const DEFAULT_VESSEL_TRIAL_DAYS = 30;
 
 /** Marketing copy for plan cards; align with defaults / STRIPE_*_TRIAL_DAYS if you change lengths */
 export const CREW_TRIAL_DISPLAY_LABEL = '7-day free trial';
-export const VESSEL_TRIAL_DISPLAY_LABEL = '1-month free trial';
+export const VESSEL_TRIAL_DISPLAY_LABEL = '30-day free trial';
 
 function normalizeStripeProductId(raw: string | undefined): string | null {
   const t = raw?.trim().replace(/[;,\s]+$/, '');

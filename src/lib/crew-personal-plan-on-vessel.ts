@@ -20,6 +20,7 @@ import {
 } from '@/supabase/database/subscription-helpers';
 import { managerForVessel } from '@/lib/crew-vessel-feature-boost.server';
 import {
+  closeCoverageIfCrewUnassigned,
   ensurePendingVesselPlanCoverageRequest,
   hasApprovedVesselPlanCoverage,
 } from '@/lib/vessel-plan-coverage';
@@ -216,8 +217,57 @@ async function pausePersonalPlan(user: UserPlanRow, vesselId: string): Promise<v
   }
 }
 
+async function restoreUnassignedCrewLimitedPlan(user: UserPlanRow): Promise<void> {
+  const resumeTier = user.personal_plan_paused_tier || 'free';
+  const { error } = await supabaseAdmin
+    .from('users')
+    .update({
+      subscription_tier: resumeTier,
+      subscription_status: resumeTier === 'free' ? 'inactive' : 'active',
+      managed_by_vessel_id: null,
+    })
+    .eq('id', user.id);
+  if (error) {
+    console.error('[crew-plan] Failed to restore unassigned crew plan', error);
+  }
+}
+
+async function hasAnyOpenAssignment(userId: string): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from('vessel_assignments')
+    .select('id')
+    .eq('user_id', userId)
+    .is('end_date', null)
+    .limit(1);
+  if (error) {
+    console.error('[crew-plan] Open assignment lookup failed', error);
+    return false;
+  }
+  return (data || []).length > 0;
+}
+
+async function closeEndedCoverageForUser(userId: string): Promise<void> {
+  const { data: rows, error } = await supabaseAdmin
+    .from('vessel_plan_coverage_requests')
+    .select('vessel_id')
+    .eq('crew_user_id', userId)
+    .in('status', ['pending', 'approved']);
+  if (error) {
+    console.error('[crew-plan] Coverage lookup failed', error);
+    return;
+  }
+  for (const row of rows || []) {
+    if (!row.vessel_id) continue;
+    try {
+      await closeCoverageIfCrewUnassigned(userId, row.vessel_id as string);
+    } catch (err) {
+      console.error('[crew-plan] Failed to close ended coverage', row.vessel_id, err);
+    }
+  }
+}
+
 async function resumePersonalPlan(user: UserPlanRow): Promise<void> {
-  const resumeTier = user.personal_plan_paused_tier || 'standard';
+  const resumeTier = user.personal_plan_paused_tier || 'free';
   const pausedSubId = user.personal_plan_paused_subscription_id;
   const previousVesselId = user.personal_plan_paused_for_vessel_id;
 
@@ -249,16 +299,30 @@ async function resumePersonalPlan(user: UserPlanRow): Promise<void> {
 
   if (!user.email) return;
 
+  const resumedTier = stripeEnded ? 'free' : resumeTier;
+  if (resumedTier === 'free') return;
+
   try {
     await sendPersonalPlanResumedAfterVesselEmail({
       toEmail: user.email,
       firstName: user.first_name,
-      resumedTier: stripeEnded ? 'free' : resumeTier,
+      resumedTier,
       vesselName: await vesselName(previousVesselId),
     });
   } catch (error) {
     console.error('[crew-plan] Resume email failed', error);
   }
+}
+
+/** Explicit resume (Billing UI / API) — unpauses Stripe and clears pause markers. */
+export async function resumeCrewPersonalPlanForUser(userId: string): Promise<void> {
+  const { data: user } = await supabaseAdmin
+    .from('users')
+    .select(USER_PLAN_COLS)
+    .eq('id', userId)
+    .maybeSingle();
+  if (!user) return;
+  await resumePersonalPlan(user as UserPlanRow);
 }
 
 export async function reconcileCrewPersonalPlanForUser(
@@ -276,6 +340,7 @@ export async function reconcileCrewPersonalPlanForUser(
   }
 
   const row = user as UserPlanRow;
+  await closeEndedCoverageForUser(userId);
   const covering = await coveringActiveAssignments(userId);
   const qualifying = covering.find((c) => c.coverageApproved) || covering[0] || null;
 
@@ -335,12 +400,19 @@ export async function reconcileCrewPersonalPlanForUser(
     return { action: 'paused' };
   }
 
-  // No approved covering vessel — resume if currently paused.
+  // No approved covering vessel: restore the crew member's own plan.
+  // Paid plans resume automatically; billing starts on the next cycle.
   if (
     row.personal_plan_paused_at &&
     (!qualifying || !qualifying.coverageApproved)
   ) {
     await resumePersonalPlan(row);
+    return { action: 'resumed' };
+  }
+
+  const tierLower = (row.subscription_tier || '').toLowerCase();
+  if (tierLower === CREW_LIMITED_TIER && !(await hasAnyOpenAssignment(userId))) {
+    await restoreUnassignedCrewLimitedPlan(row);
     return { action: 'resumed' };
   }
 

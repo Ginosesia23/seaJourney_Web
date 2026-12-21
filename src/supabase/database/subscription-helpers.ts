@@ -18,6 +18,7 @@ import {
  * be excluded from active-subscription analytics counts.
  */
 export const CREW_LIMITED_TIER = 'crew_limited' as const;
+export const CREW_FREE_VESSEL_LIMIT = 3;
 export const VESSEL_LINKED_TIER = 'vessel_linked' as const;
 export const VESSEL_MANAGED_FREE_TIERS = new Set<string>([CREW_LIMITED_TIER, VESSEL_LINKED_TIER]);
 
@@ -27,15 +28,41 @@ export const VESSEL_MANAGED_FREE_TIERS = new Set<string>([CREW_LIMITED_TIER, VES
  * Maps to Vessel Premium (`vessel_basic`), Professional (`vessel_pro`), and Fleet (`vessel_fleet`).
  * Vessel Standard (`vessel_lite`) is excluded.
  */
-export const VESSEL_PREMIUM_PLUS_TIERS = new Set<string>([
+/**
+ * Vessel tiers with the Standard plan surface (AIS live, watch schedules,
+ * onboard tracker). Includes new Standard/Plus and legacy keys.
+ * AIS history import is Plus-only — see hasAisHistoryImportTier.
+ */
+export const VESSEL_PLAN_TIERS = new Set<string>([
+  'vessel_standard',
+  'vessel_plus',
+  'vessel_lite',
   'vessel_basic',
   'vessel_pro',
   'vessel_fleet',
 ]);
 
-/** Crew Premium and Professional tiers (paying individual crew accounts). */
+/**
+ * Plus-only vessel features: multiple role assignments.
+ * Legacy basic/pro/fleet map here until migrated.
+ */
+export const VESSEL_PLUS_TIERS = new Set<string>([
+  'vessel_plus',
+  'vessel_basic',
+  'vessel_pro',
+  'vessel_fleet',
+]);
+
+/** @deprecated Use VESSEL_PLUS_TIERS or VESSEL_PLAN_TIERS. Kept for imports. */
+export const VESSEL_PREMIUM_PLUS_TIERS = VESSEL_PLUS_TIERS;
+
+/**
+ * Crew Paid (and grandfathered Standard / Professional until renewal).
+ * Plus coverage boosts managed crew onto this set.
+ */
 export const CREW_PREMIUM_PLUS_TIERS = new Set<string>([
   'premium',
+  'standard',
   'pro',
   'professional',
 ]);
@@ -134,6 +161,8 @@ export function canonicalizeVesselTier(tier: string | null | undefined): string 
 
   if (!t) return 'free';
   if (
+    t === 'vessel_standard' ||
+    t === 'vessel_plus' ||
     t === 'vessel_lite' ||
     t === 'vessel_basic' ||
     t === 'vessel_pro' ||
@@ -142,6 +171,16 @@ export function canonicalizeVesselTier(tier: string | null | undefined): string 
   ) {
     return t;
   }
+  // New sale tiers (prefer before legacy nickname matches)
+  if (t === 'plus' || t === 'seajourney_plus' || t.includes('vessel_plus')) {
+    return 'vessel_plus';
+  }
+  if (
+    t === 'seajourney_standard' ||
+    (t.includes('standard') && t.includes('vessel') && !t.includes('lite'))
+  ) {
+    return 'vessel_standard';
+  }
   if (t.includes('fleet')) return 'vessel_fleet';
   if (t.includes('professional') || t === 'pro' || t === 'vessel_professional') {
     return 'vessel_pro';
@@ -149,7 +188,9 @@ export function canonicalizeVesselTier(tier: string | null | undefined): string 
   if (t.includes('premium') || t === 'basic' || t === 'vessel_premium') {
     return 'vessel_basic';
   }
-  if (t.includes('standard') || t.includes('lite')) return 'vessel_lite';
+  if (t.includes('lite')) return 'vessel_lite';
+  if (t.includes('standard')) return 'vessel_standard';
+  if (t.includes('plus')) return 'vessel_plus';
   return t;
 }
 
@@ -231,6 +272,70 @@ export function hasPaidDashboardAccess(userProfile: any): boolean {
   return hasActiveSubscription(userProfile) && hasNonFreeTier(userProfile);
 }
 
+/** Free crew use the mobile app unless a vessel plan covers them. */
+export function isCrewFreeAccount(userProfile: any): boolean {
+  if (!userProfile) return false;
+  const role = ((userProfile as any).role || userProfile.role || '')
+    .toString()
+    .toLowerCase();
+  if (role !== 'crew' && role !== 'captain') return false;
+  const tier = getTierLower(userProfile);
+  return !tier || tier === 'free';
+}
+
+export type CrewVesselCoverageContext = {
+  managerTier?: string | null;
+  assignedVesselId?: string | null;
+};
+
+/** True when a crew member is on a vessel that has a Standard/Plus plan. */
+export function hasVesselCrewCoverage(
+  vesselContext?: CrewVesselCoverageContext | null,
+): boolean {
+  if (!vesselContext) return false;
+  if (vesselContext.assignedVesselId) return true;
+  return VESSEL_PLAN_TIERS.has(canonicalizeVesselTier(vesselContext.managerTier));
+}
+
+export function hasDashboardAccess(
+  userProfile: any,
+  vesselContext?: CrewVesselCoverageContext | null,
+): boolean {
+  if (hasPaidDashboardAccess(userProfile)) return true;
+  if (!isCrewFreeAccount(userProfile)) return false;
+  return hasVesselCrewCoverage(vesselContext);
+}
+
+function crewHasFeatureEntitlement(
+  userProfile: any,
+  vesselBoost?: CrewVesselFeatureBoost | null,
+): boolean {
+  if (hasActiveSubscription(userProfile)) return true;
+  return !!vesselBoost && isCrewFreeAccount(userProfile);
+}
+
+/** Personal crew records, including free online testimonial storage. */
+export function hasCrewRecordsAccess(userProfile: any): boolean {
+  if (!userProfile) return false;
+  const role = ((userProfile as any).role || userProfile.role || '')
+    .toString()
+    .toLowerCase();
+  if (role === 'admin') return true;
+  if (isCrewFreeAccount(userProfile)) return true;
+  return hasPaidDashboardAccess(userProfile);
+}
+
+/** Null means unlimited. Crew Free stays on the 3-vessel cap. */
+export function crewVesselLimit(userProfile: any): number | null {
+  if (!userProfile) return null;
+  const role = ((userProfile as any).role || userProfile.role || '')
+    .toString()
+    .toLowerCase();
+  if (role === 'admin' || role === 'vessel') return null;
+  if (isCrewFreeAccount(userProfile)) return CREW_FREE_VESSEL_LIMIT;
+  return null;
+}
+
 /** Paying Stripe customer — exclude partner-code comps from MRR. */
 export function countsTowardPaidMrr(userProfile: any): boolean {
   if (!hasActiveSubscription(userProfile)) return false;
@@ -238,7 +343,21 @@ export function countsTowardPaidMrr(userProfile: any): boolean {
   return !!getStripeSubscriptionId(userProfile);
 }
 
-/** True when a vessel manager (or admin) has Premium, Professional, or Fleet. */
+/** True when a vessel manager has any current sale plan (Standard or Plus). */
+export function hasVesselPlanFeatures(userProfile: any): boolean {
+  if (!userProfile) return false;
+
+  const role = ((userProfile as any).role || userProfile.role || '')
+    .toString()
+    .toLowerCase();
+  if (role === 'admin') return true;
+  if (role !== 'vessel') return false;
+
+  const tier = canonicalizeVesselTier(getTierLower(userProfile));
+  return VESSEL_PLAN_TIERS.has(tier) && hasActiveSubscription(userProfile);
+}
+
+/** True when a vessel manager (or admin) has Plus (multiple role assignments). */
 export function hasVesselPremiumPlusFeatures(userProfile: any): boolean {
   if (!userProfile) return false;
 
@@ -249,7 +368,7 @@ export function hasVesselPremiumPlusFeatures(userProfile: any): boolean {
   if (role !== 'vessel') return false;
 
   const tier = canonicalizeVesselTier(getTierLower(userProfile));
-  return VESSEL_PREMIUM_PLUS_TIERS.has(tier) && hasActiveSubscription(userProfile);
+  return VESSEL_PLUS_TIERS.has(tier) && hasActiveSubscription(userProfile);
 }
 
 function crewFeatureTier(
@@ -266,7 +385,7 @@ function crewFeatureTier(
   return getTierLower(userProfile);
 }
 
-/** AIS history import: Vessel Premium+ managers or Premium/Professional crew (not managed free tiers). */
+/** AIS history import: Plus vessel managers, or Crew Paid. Standard vessels do not include it. */
 export function hasAisHistoryImportTier(
   userProfile: any,
   vesselBoost?: CrewVesselFeatureBoost | null,
@@ -277,13 +396,19 @@ export function hasAisHistoryImportTier(
     .toString()
     .toLowerCase();
   if (role === 'admin') return true;
-  if (!hasActiveSubscription(userProfile)) return false;
+  if (role === 'crew' || role === 'captain') {
+    if (!crewHasFeatureEntitlement(userProfile, vesselBoost)) return false;
+  } else if (!hasActiveSubscription(userProfile)) {
+    return false;
+  }
   if (isVesselLinkedFeatureGranted(userProfile, 'ais_history')) return true;
 
   const tier = getTierLower(userProfile);
 
   if (role === 'vessel') {
-    return VESSEL_PREMIUM_PLUS_TIERS.has(canonicalizeVesselTier(tier));
+    // Plus (and legacy Plus-mapped tiers) include history at no extra cost
+    // after the first successful payment. Standard will get a paid add-on later.
+    return VESSEL_PLUS_TIERS.has(canonicalizeVesselTier(tier));
   }
 
   if (role === 'crew' || role === 'captain') {
@@ -312,7 +437,7 @@ export function hasCrewAisLiveTrackingTier(
     .toLowerCase();
   if (role === 'admin') return true;
   if (role !== 'crew' && role !== 'captain') return false;
-  if (!hasActiveSubscription(userProfile)) return false;
+  if (!crewHasFeatureEntitlement(userProfile, vesselBoost)) return false;
 
   const tier = crewFeatureTier(userProfile, vesselBoost);
   if (tier === CREW_LIMITED_TIER) return false;
@@ -344,7 +469,7 @@ export function hasProfessionalCrewTier(
     .toLowerCase();
   if (role === 'admin') return true;
   if (role !== 'crew' && role !== 'captain') return false;
-  if (!hasActiveSubscription(userProfile)) return false;
+  if (!crewHasFeatureEntitlement(userProfile, vesselBoost)) return false;
 
   const tier = crewFeatureTier(userProfile, vesselBoost);
   if (tier === CREW_LIMITED_TIER) return false;
@@ -369,7 +494,7 @@ export function hasPassagesMapAccess(
   vesselBoost?: CrewVesselFeatureBoost | null,
 ): boolean {
   if (hasProfessionalCrewTier(userProfile, vesselBoost)) return true;
-  if (hasVesselPremiumPlusFeatures(userProfile)) return true;
+  if (hasVesselPlanFeatures(userProfile)) return true;
   if (
     hasActiveSubscription(userProfile) &&
     isVesselLinkedFeatureGranted(userProfile, 'passages_map')
@@ -384,7 +509,7 @@ export function hasPassagesMapAccess(
     .toString()
     .toLowerCase();
   if (role !== 'crew' && role !== 'captain') return false;
-  if (!hasActiveSubscription(userProfile)) return false;
+  if (!crewHasFeatureEntitlement(userProfile, vesselBoost)) return false;
   const tier = crewFeatureTier(userProfile, vesselBoost);
   if (tier === CREW_LIMITED_TIER) return false;
   return tier === 'premium';
@@ -402,7 +527,7 @@ export function hasCrewPremiumPlusFeatures(
     .toLowerCase();
   if (role === 'admin') return true;
   if (role !== 'crew' && role !== 'captain') return false;
-  if (!hasActiveSubscription(userProfile)) return false;
+  if (!crewHasFeatureEntitlement(userProfile, vesselBoost)) return false;
   const tier = crewFeatureTier(userProfile, vesselBoost);
   if (tier === CREW_LIMITED_TIER) return false;
   return CREW_PREMIUM_PLUS_TIERS.has(tier);

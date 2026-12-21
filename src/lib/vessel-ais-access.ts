@@ -75,11 +75,35 @@ export async function authenticateAisHistoryUser(
       error: NextResponse.json(
         {
           error:
-            'AIS history import requires Premium or Professional (crew) or Vessel Premium, Professional, or Fleet.',
+            'AIS history import requires Crew Paid or a SeaJourney Plus vessel plan.',
         },
         { status: 402 },
       ),
     };
+  }
+
+  // Vessel managers: history only after first successful paid invoice (not during unpaid trial).
+  const role = (authResult.auth.profile.role || '').toString().toLowerCase();
+  if (role === 'vessel') {
+    const { data: managed } = await supabaseAdmin
+      .from('vessels')
+      .select('id, vessel_history_unlocked, vessel_first_paid_at')
+      .eq('vessel_manager_id', authResult.auth.userId)
+      .limit(20);
+    const unlocked = (managed || []).some(
+      (v) => v.vessel_history_unlocked && v.vessel_first_paid_at,
+    );
+    if (!unlocked) {
+      return {
+        error: NextResponse.json(
+          {
+            error:
+              'AIS history import is included on SeaJourney Plus after the first successful payment. Live tracking works during the free trial.',
+          },
+          { status: 402 },
+        ),
+      };
+    }
   }
 
   return authResult;
@@ -107,7 +131,7 @@ export async function authenticateVesselManager(
       error: NextResponse.json(
         {
           error:
-            'Live AIS tracking requires Vessel Premium, Professional, or Fleet.',
+            'Live AIS tracking requires a SeaJourney Standard or Plus vessel plan.',
         },
         { status: 402 },
       ),
@@ -223,7 +247,7 @@ export async function authenticateAisTrackingStatusReader(
         error: NextResponse.json(
           {
             error:
-              'Live AIS tracking requires Vessel Premium, Professional, or Fleet.',
+              'Live AIS tracking requires a SeaJourney Standard or Plus vessel plan.',
           },
           { status: 402 },
         ),
@@ -282,7 +306,7 @@ export async function authenticateVesselAisReader(
         error: NextResponse.json(
           {
             error:
-              'Live AIS tracking requires Vessel Premium, Professional, or Fleet.',
+              'Live AIS tracking requires a SeaJourney Standard or Plus vessel plan.',
           },
           { status: 402 },
         ),
@@ -317,7 +341,7 @@ export async function authenticateVesselAisReader(
         error: NextResponse.json(
           {
             error:
-              'Live AIS tracking requires Crew Premium or Professional.',
+              'Live AIS tracking requires Crew Paid.',
           },
           { status: 402 },
         ),

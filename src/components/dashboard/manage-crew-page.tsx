@@ -1,6 +1,9 @@
 
 'use client';
 
+import { CrewSeatNotice } from '@/components/dashboard/crew-seat-notice';
+import { VesselCrewSeatPanel } from '@/components/dashboard/vessel-crew-seat-panel';
+
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useUser, useSupabase } from '@/supabase';
 import { useDoc } from '@/supabase/database';
@@ -40,9 +43,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription, DialogFooter } from '@/components/ui/dialog';
-import { SeaDialogContent, SeaDialogHeader, SeaDialogBody, SeaDialogFooter } from '@/components/ui/sea-dialog';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { Dialog, DialogTrigger, DialogDescription } from '@/components/ui/dialog';
+import { CrewDialog, CrewDialogBody, CrewDialogFooter } from '@/components/dashboard/crew-dialog';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription } from '@/components/ui/alert-dialog';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage, FormDescription } from '@/components/ui/form';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -923,6 +926,8 @@ export default function CrewPage() {
 
     // Use admin-fetched vessels if admin, otherwise use collection
     const allVessels = currentUserProfile?.role === 'admin' ? allVesselsForAdmin : allVesselsFromCollection;
+    const crewVesselName = (vesselId?: string | null) =>
+        allVessels?.find(v => v.id === (vesselId || currentUserProfile?.activeVesselId))?.name;
 
     const crewLimit = useMemo(() => {
         // Only apply limits to vessel managers (not admins)
@@ -7959,14 +7964,12 @@ export default function CrewPage() {
 
                 {/* Send document to captain (one-time link) */}
                 <Dialog open={sendToCaptainDialogOpen} onOpenChange={(open) => { setSendToCaptainDialogOpen(open); if (!open) setSendToCaptainDocId(null); }}>
-                    <DialogContent className="rounded-xl max-w-md">
-                        <DialogHeader>
-                            <DialogTitle>Send to Captain</DialogTitle>
+                    <CrewDialog title="Send to captain" icon={Send} vessel={crewVesselName(selectedMemberData?.assignment.vesselId)}>
+                        <CrewDialogBody>
                             <DialogDescription>
                                 Enter the captain’s email. They will receive a one-time link to view or download this document. The link expires in 7 days.
                             </DialogDescription>
-                        </DialogHeader>
-                        <div className="space-y-4 py-4">
+                        <div className="space-y-4">
                             {renderLinkedCaptainsPicker(sendToCaptainEmail, setSendToCaptainEmail, { disabled: isSendingToCaptainDoc })}
                             <div className="space-y-2">
                                 <Label htmlFor="captain-email">Captain email</Label>
@@ -7979,8 +7982,10 @@ export default function CrewPage() {
                                     className="rounded-xl"
                                 />
                             </div>
-                            <div className="flex justify-end gap-2">
-                                <Button variant="outline" onClick={() => setSendToCaptainDialogOpen(false)} disabled={isSendingToCaptainDoc}>
+                            </div>
+                            </CrewDialogBody>
+                            <CrewDialogFooter>
+                                <Button variant="ghost" onClick={() => setSendToCaptainDialogOpen(false)} disabled={isSendingToCaptainDoc}>
                                     Cancel
                                 </Button>
                                 <Button onClick={handleSendDocumentToCaptain} disabled={isSendingToCaptainDoc}>
@@ -7993,9 +7998,8 @@ export default function CrewPage() {
                                         </>
                                     )}
                                 </Button>
-                            </div>
-                        </div>
-                    </DialogContent>
+                            </CrewDialogFooter>
+                    </CrewDialog>
                 </Dialog>
 
                 {/* Send testimonial to captain (in-app to linked captain OR via email) */}
@@ -8019,16 +8023,14 @@ export default function CrewPage() {
                         }
                     }}
                 >
-                    <DialogContent className="rounded-xl max-w-md">
-                        <DialogHeader>
-                            <DialogTitle>Send testimonial to captain</DialogTitle>
+                    <CrewDialog title="Send testimonial to captain" icon={Send} vessel={crewVesselName(selectedMemberData?.assignment.vesselId)}>
+                        <CrewDialogBody>
                             <DialogDescription>
                                 {linkedCaptains.length > 0
                                     ? 'Send in-app to a linked captain on this vessel, or send by email to any captain. Either way, the captain reviews, comments and signs in the same secure UI.'
                                     : 'No active captain is assigned to this vessel. Enter the captain’s email to send this testimonial for approval — they will receive a secure link to view, add comments, and approve or reject.'}
                             </DialogDescription>
-                        </DialogHeader>
-                        <div className="py-2">
+                        <div className="space-y-4">
                             <Tabs
                                 value={sendCaptainTab}
                                 onValueChange={(v) => setSendCaptainTab(v as 'in_app' | 'email')}
@@ -8121,8 +8123,10 @@ export default function CrewPage() {
                                 </TabsContent>
                             </Tabs>
 
-                            <div className="mt-4 flex justify-end gap-2">
-                                <Button variant="outline" onClick={() => setSendTestimonialByEmailOpen(false)} disabled={isSendingTestimonialByEmail}>
+                            </div>
+                            </CrewDialogBody>
+                            <CrewDialogFooter>
+                                <Button variant="ghost" onClick={() => setSendTestimonialByEmailOpen(false)} disabled={isSendingTestimonialByEmail}>
                                     Cancel
                                 </Button>
                                 <Button
@@ -8153,22 +8157,19 @@ export default function CrewPage() {
                                         </>
                                     )}
                                 </Button>
-                            </div>
-                        </div>
-                    </DialogContent>
+                            </CrewDialogFooter>
+                    </CrewDialog>
                 </Dialog>
 
                 {/* Document breakdown view (no download needed) */}
                 <Dialog open={!!viewDocumentBreakdown} onOpenChange={(open) => !open && setViewDocumentBreakdown(null)}>
-                    <DialogContent className="rounded-xl max-w-lg">
-                        <DialogHeader>
-                            <DialogTitle>Document breakdown</DialogTitle>
+                    <CrewDialog title="Document breakdown" icon={FileText} vessel={crewVesselName(selectedMemberData?.assignment.vesselId)}>
+                        <CrewDialogBody>
                             <DialogDescription>
                                 Sea time breakdown for this period.
                             </DialogDescription>
-                        </DialogHeader>
                         {viewDocumentBreakdown && (
-                            <div className="space-y-4 py-4">
+                            <div className="space-y-4">
                                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                                     <CalendarIcon className="h-4 w-4 shrink-0" />
                                     <span>
@@ -8215,7 +8216,11 @@ export default function CrewPage() {
                                         <p className="text-sm whitespace-pre-wrap">{viewDocumentBreakdown.notes}</p>
                                     </div>
                                 )}
-                                <div className="flex flex-wrap gap-2 pt-2 border-t">
+                                </div>
+                                )}
+                                </CrewDialogBody>
+                                {viewDocumentBreakdown && (
+                                <CrewDialogFooter>
                                     <Button
                                         variant="default"
                                         size="sm"
@@ -8230,17 +8235,15 @@ export default function CrewPage() {
                                         )}
                                         Preview
                                     </Button>
-                                </div>
-                            </div>
+                                </CrewDialogFooter>
                         )}
-                    </DialogContent>
+                    </CrewDialog>
                 </Dialog>
 
                 {/* Delete vessel-generated testimonial confirmation */}
                 <AlertDialog open={!!vesselTestimonialToDeleteId} onOpenChange={(open) => !open && setVesselTestimonialToDeleteId(null)}>
-                    <AlertDialogContent className="rounded-xl">
-                        <AlertDialogHeader>
-                            <AlertDialogTitle>Delete testimonial?</AlertDialogTitle>
+                    <CrewDialog title="Delete testimonial?" icon={Trash2} vessel={crewVesselName(selectedMemberData?.assignment.vesselId)} destructive>
+                        <CrewDialogBody>
                             <AlertDialogDescription>
                                 {vesselTestimonialToDeleteId && selectedMemberData?.vesselGeneratedTestimonials && (() => {
                                     const t = selectedMemberData.vesselGeneratedTestimonials.find(x => x.id === vesselTestimonialToDeleteId);
@@ -8248,8 +8251,8 @@ export default function CrewPage() {
                                     return `Delete the testimonial for ${formatDate(new Date(t.start_date), 'MMM d, yyyy')} – ${formatDate(new Date(t.end_date), 'MMM d, yyyy')}? This cannot be undone.`;
                                 })()}
                             </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
+                        </CrewDialogBody>
+                        <CrewDialogFooter destructive>
                             <AlertDialogCancel>Cancel</AlertDialogCancel>
                             <AlertDialogAction
                                 onClick={() => {
@@ -8262,15 +8265,14 @@ export default function CrewPage() {
                             >
                                 Delete
                             </AlertDialogAction>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
+                        </CrewDialogFooter>
+                    </CrewDialog>
                 </AlertDialog>
 
                 {/* Delete proof of service confirmation */}
                 <AlertDialog open={!!proofOfServiceToDeleteId} onOpenChange={(open) => !open && setProofOfServiceToDeleteId(null)}>
-                    <AlertDialogContent className="rounded-xl">
-                        <AlertDialogHeader>
-                            <AlertDialogTitle>Delete Proof of Service?</AlertDialogTitle>
+                    <CrewDialog title="Delete proof of service?" icon={Trash2} vessel={crewVesselName(selectedMemberData?.assignment.vesselId)} destructive>
+                        <CrewDialogBody>
                             <AlertDialogDescription>
                                 {proofOfServiceToDeleteId && selectedMemberData?.proofOfServiceEntries && (() => {
                                     const e = selectedMemberData.proofOfServiceEntries.find(x => x.id === proofOfServiceToDeleteId);
@@ -8278,8 +8280,8 @@ export default function CrewPage() {
                                     return `Delete the proof for ${e.vesselName} (${format(new Date(e.startDate), 'dd MMM yyyy')} – ${format(new Date(e.endDate), 'dd MMM yyyy')})? This cannot be undone.`;
                                 })()}
                             </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
+                        </CrewDialogBody>
+                        <CrewDialogFooter destructive>
                             <AlertDialogCancel>Cancel</AlertDialogCancel>
                             <AlertDialogAction
                                 onClick={() => {
@@ -8292,8 +8294,8 @@ export default function CrewPage() {
                             >
                                 Delete
                             </AlertDialogAction>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
+                        </CrewDialogFooter>
+                    </CrewDialog>
                 </AlertDialog>
 
                 {/* Delete crew testimonial confirmation (password required for approved) */}
@@ -8307,12 +8309,8 @@ export default function CrewPage() {
                         }
                     }}
                 >
-                    <AlertDialogContent className="rounded-xl max-w-xl">
-                        <AlertDialogHeader>
-                            <AlertDialogTitle className="flex items-center gap-2">
-                                <Trash2 className="h-5 w-5 text-destructive" />
-                                Delete testimonial?
-                            </AlertDialogTitle>
+                    <CrewDialog title="Delete testimonial?" icon={Trash2} vessel={crewVesselName(selectedMemberData?.assignment.vesselId)} destructive>
+                        <CrewDialogBody>
                             {crewTestimonialToDelete && (
                                 <AlertDialogDescription>
                                     {crewTestimonialToDelete.status === 'approved'
@@ -8320,7 +8318,6 @@ export default function CrewPage() {
                                         : 'Are you sure you want to delete this testimonial? This action cannot be undone.'}
                                 </AlertDialogDescription>
                             )}
-                        </AlertDialogHeader>
                         {crewTestimonialToDelete && (
                             <div className="space-y-3 pt-2">
                                 <div className="text-sm font-medium">
@@ -8369,7 +8366,8 @@ export default function CrewPage() {
                                 )}
                             </div>
                         )}
-                        <AlertDialogFooter>
+                        </CrewDialogBody>
+                        <CrewDialogFooter destructive>
                             <AlertDialogCancel
                                 disabled={isDeletingCrewTestimonial}
                                 className="rounded-xl"
@@ -8405,22 +8403,20 @@ export default function CrewPage() {
                                     </>
                                 )}
                             </AlertDialogAction>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
+                        </CrewDialogFooter>
+                    </CrewDialog>
                 </AlertDialog>
 
                 {/* Leave Period Dialog */}
                 <Dialog open={isLeavePeriodDialogOpen} onOpenChange={setIsLeavePeriodDialogOpen}>
-                    <DialogContent className="rounded-xl max-w-md">
-                        <DialogHeader>
-                            <DialogTitle>Log Leave Period</DialogTitle>
+                    <CrewDialog title="Log leave period" icon={CalendarDays} vessel={crewVesselName(selectedMemberData?.assignment.vesselId)}>
+                        <CrewDialogBody>
                             <DialogDescription>
                                 Select the date range for this leave period. These dates will be excluded from sea time calculations.
                             </DialogDescription>
-                        </DialogHeader>
                         
-                        <div className="space-y-4 py-4">
-                            <div className="grid grid-cols-2 gap-4">
+                        <div className="space-y-4">
+                            <div className="grid sm:grid-cols-2 gap-4">
                                 <div className="space-y-2">
                                     <Label>Start Date</Label>
                                     <Popover>
@@ -8486,9 +8482,11 @@ export default function CrewPage() {
                                 />
                             </div>
                             
-                            <div className="flex justify-end gap-2 pt-2">
+                            </div>
+                            </CrewDialogBody>
+                            <CrewDialogFooter>
                                 <Button
-                                    variant="outline"
+                                    variant="ghost"
                                     onClick={() => {
                                         setIsLeavePeriodDialogOpen(false);
                                         setLeavePeriodStartDate(undefined);
@@ -8519,9 +8517,8 @@ export default function CrewPage() {
                                         </>
                                     )}
                                 </Button>
-                            </div>
-                        </div>
-                    </DialogContent>
+                            </CrewDialogFooter>
+                    </CrewDialog>
                 </Dialog>
             </div>
         );
@@ -8700,30 +8697,27 @@ export default function CrewPage() {
                                         Invite
                                     </Button>
                                 </DialogTrigger>
-                                <SeaDialogContent size="md" className="flex max-h-[90vh] flex-col">
-                                    <SeaDialogHeader
-                                        icon={UserPlus}
-                                        eyebrow="Crew invite"
-                                        title="Invite a crew member"
-                                        description="We'll create their SeaJourney account, assign them to this vessel, and email a password setup link."
-                                    />
+                                <CrewDialog title="Invite a crew member" icon={UserPlus} vessel={crewVesselName()}>
                                     <Form {...inviteForm}>
                                         <form onSubmit={inviteForm.handleSubmit(handleInviteCrew)} className="flex min-h-0 flex-1 flex-col">
-                                            <SeaDialogBody>
+                                            <CrewDialogBody>
+                                                <DialogDescription className="leading-relaxed">
+                                                    We’ll create their account, add them to your crew and email them a link to set their password.
+                                                </DialogDescription>
                                                 <div className="grid grid-cols-2 gap-3">
                                                     <FormField
                                                         control={inviteForm.control}
                                                         name="firstName"
                                                         render={({ field }) => (
                                                             <FormItem>
-                                                                <FormLabel className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                                                                <FormLabel className="text-sm font-medium text-foreground">
                                                                     First name
                                                                 </FormLabel>
                                                                 <FormControl>
                                                                     <Input
                                                                         placeholder="James"
                                                                         autoComplete="given-name"
-                                                                        className="h-10 rounded-lg"
+                                                                        className="h-11 rounded-xl bg-background text-base shadow-sm sm:text-sm"
                                                                         {...field}
                                                                         disabled={isInviting}
                                                                     />
@@ -8737,14 +8731,14 @@ export default function CrewPage() {
                                                         name="lastName"
                                                         render={({ field }) => (
                                                             <FormItem>
-                                                                <FormLabel className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                                                                <FormLabel className="text-sm font-medium text-foreground">
                                                                     Last name
                                                                 </FormLabel>
                                                                 <FormControl>
                                                                     <Input
                                                                         placeholder="Carter"
                                                                         autoComplete="family-name"
-                                                                        className="h-10 rounded-lg"
+                                                                        className="h-11 rounded-xl bg-background text-base shadow-sm sm:text-sm"
                                                                         {...field}
                                                                         disabled={isInviting}
                                                                     />
@@ -8759,21 +8753,21 @@ export default function CrewPage() {
                                                     name="email"
                                                     render={({ field }) => (
                                                         <FormItem>
-                                                            <FormLabel className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                                                                Email
+                                                            <FormLabel className="text-sm font-medium text-foreground">
+                                                                Email address
                                                             </FormLabel>
                                                             <FormControl>
                                                                 <Input
                                                                     type="email"
                                                                     placeholder="crew@example.com"
                                                                     autoComplete="off"
-                                                                    className="h-10 rounded-lg"
+                                                                    className="h-11 rounded-xl bg-background text-base shadow-sm sm:text-sm"
                                                                     {...field}
                                                                     disabled={isInviting}
                                                                 />
                                                             </FormControl>
                                                             <FormDescription className="text-xs">
-                                                                Must be an email that isn&apos;t already on SeaJourney.
+                                                                Use an email address that isn’t registered with SeaJourney.
                                                             </FormDescription>
                                                             <FormMessage />
                                                         </FormItem>
@@ -8784,8 +8778,8 @@ export default function CrewPage() {
                                                     name="position"
                                                     render={({ field }) => (
                                                         <FormItem>
-                                                            <FormLabel className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                                                                Position
+                                                            <FormLabel className="text-sm font-medium text-foreground">
+                                                                Position on board
                                                             </FormLabel>
                                                             <Select
                                                                 onValueChange={field.onChange}
@@ -8793,8 +8787,8 @@ export default function CrewPage() {
                                                                 disabled={isInviting}
                                                             >
                                                                 <FormControl>
-                                                                    <SelectTrigger className="h-10 rounded-lg">
-                                                                        <SelectValue placeholder="Choose a position" />
+                                                                    <SelectTrigger className="h-11 rounded-xl bg-background text-base shadow-sm sm:text-sm">
+                                                                        <SelectValue placeholder="Select their position on board" />
                                                                     </SelectTrigger>
                                                                 </FormControl>
                                                                 <SelectContent className="max-h-64">
@@ -8805,19 +8799,17 @@ export default function CrewPage() {
                                                                     ))}
                                                                 </SelectContent>
                                                             </Select>
-                                                            <FormDescription className="text-xs">
-                                                                Shown on their profile and this vessel assignment.
-                                                            </FormDescription>
                                                             <FormMessage />
                                                         </FormItem>
                                                     )}
                                                 />
-                                            </SeaDialogBody>
-                                            <SeaDialogFooter>
+                                                <CrewSeatNotice profile={currentUserProfile} invitation />
+                                            </CrewDialogBody>
+                                            <CrewDialogFooter>
                                                 <Button
                                                     type="button"
-                                                    variant="outline"
-                                                    className="rounded-lg"
+                                                    variant="ghost"
+                                                    className="h-11 rounded-xl px-4"
                                                     onClick={() => {
                                                         inviteForm.reset();
                                                         setIsInviteDialogOpen(false);
@@ -8826,7 +8818,7 @@ export default function CrewPage() {
                                                 >
                                                     Cancel
                                                 </Button>
-                                                <Button type="submit" className="rounded-lg" disabled={isInviting}>
+                                                <Button type="submit" className="h-11 flex-1 rounded-xl bg-[#092c4c] px-5 text-white hover:bg-[#10436a] sm:flex-none dark:bg-sky-200 dark:text-slate-950 dark:hover:bg-sky-100" disabled={isInviting}>
                                                     {isInviting ? (
                                                         <>
                                                             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -8834,31 +8826,29 @@ export default function CrewPage() {
                                                         </>
                                                     ) : (
                                                         <>
-                                                            <UserPlus className="mr-2 h-4 w-4" />
+                                                            <Send className="mr-2 h-4 w-4" aria-hidden />
                                                             Send invitation
                                                         </>
                                                     )}
                                                 </Button>
-                                            </SeaDialogFooter>
+                                            </CrewDialogFooter>
                                         </form>
                                     </Form>
-                                </SeaDialogContent>
+                                </CrewDialog>
                             </Dialog>
                         )}
 
                         {/* Edit start date dialog (vessel only) */}
                         {currentUserProfile?.role === 'vessel' && (
                             <Dialog open={!!editStartDateMember} onOpenChange={(open) => !open && setEditStartDateMember(null)}>
-                                <DialogContent className="rounded-xl sm:max-w-[400px]">
-                                    <DialogHeader>
-                                        <DialogTitle>Change start date</DialogTitle>
+                                <CrewDialog title="Change start date" icon={CalendarDays} vessel={crewVesselName(editStartDateMember?.assignment.vesselId)}>
+                                    <CrewDialogBody>
                                         <DialogDescription>
                                             {editStartDateMember && (
                                                 <>Set the official start date for {[editStartDateMember.profile.firstName, editStartDateMember.profile.lastName].filter(Boolean).join(' ').trim() || editStartDateMember.profile.username || 'this crew member'}.</>
                                             )}
                                         </DialogDescription>
-                                    </DialogHeader>
-                                    <div className="space-y-4 py-2">
+                                    <div className="space-y-4">
                                         <div className="space-y-2">
                                             <Label>Start date</Label>
                                             <Popover>
@@ -8903,9 +8893,11 @@ export default function CrewPage() {
                                                 </p>
                                             </div>
                                         </div>
-                                        <div className="flex justify-end gap-2">
+                                        </div>
+                                        </CrewDialogBody>
+                                        <CrewDialogFooter>
                                             <Button
-                                                variant="outline"
+                                                variant="ghost"
                                                 className="rounded-xl"
                                                 onClick={() => setEditStartDateMember(null)}
                                                 disabled={isSavingStartDate}
@@ -8926,25 +8918,22 @@ export default function CrewPage() {
                                                     'Save'
                                                 )}
                                             </Button>
-                                        </div>
-                                    </div>
-                                </DialogContent>
+                                        </CrewDialogFooter>
+                                </CrewDialog>
                             </Dialog>
                         )}
 
                         {/* Set end date dialog (vessel only) - mark crew member as left vessel */}
                         {currentUserProfile?.role === 'vessel' && (
                             <Dialog open={!!setEndDateMember} onOpenChange={(open) => !open && setSetEndDateMember(null)}>
-                                <DialogContent className="rounded-xl sm:max-w-[400px]">
-                                    <DialogHeader>
-                                        <DialogTitle>Set end date</DialogTitle>
+                                <CrewDialog title="Set end date" icon={CalendarDays} vessel={crewVesselName(setEndDateMember?.assignment.vesselId)}>
+                                    <CrewDialogBody>
                                         <DialogDescription>
                                             {setEndDateMember && (
                                                 <>Mark {[setEndDateMember.profile.firstName, setEndDateMember.profile.lastName].filter(Boolean).join(' ').trim() || setEndDateMember.profile.username || 'this crew member'} as having left the vessel. They will appear under Past members and you will still have access to all their documents and testimonials.</>
                                             )}
                                         </DialogDescription>
-                                    </DialogHeader>
-                                    <div className="space-y-4 py-2">
+                                    <div className="space-y-4">
                                         <div className="space-y-2">
                                             <Label>End date (last day on vessel)</Label>
                                             <Popover>
@@ -8974,9 +8963,11 @@ export default function CrewPage() {
                                                 </PopoverContent>
                                             </Popover>
                                         </div>
-                                        <div className="flex justify-end gap-2">
+                                        </div>
+                                        </CrewDialogBody>
+                                        <CrewDialogFooter>
                                             <Button
-                                                variant="outline"
+                                                variant="ghost"
                                                 className="rounded-xl"
                                                 onClick={() => setSetEndDateMember(null)}
                                                 disabled={isSavingEndDate}
@@ -8997,15 +8988,21 @@ export default function CrewPage() {
                                                     'Save'
                                                 )}
                                             </Button>
-                                        </div>
-                                    </div>
-                                </DialogContent>
+                                        </CrewDialogFooter>
+                                </CrewDialog>
                             </Dialog>
                         )}
                     </div>
                 }
             />
             )}
+
+            {currentUserProfile?.role === 'vessel' && currentUserProfile.activeVesselId ? (
+                <VesselCrewSeatPanel
+                    vesselId={currentUserProfile.activeVesselId}
+                    profile={currentUserProfile}
+                />
+            ) : null}
 
             {/* Summary for vessel managers */}
             {currentUserProfile?.role === 'vessel' && !isLoading && crewMembers.length > 0 && (

@@ -98,6 +98,23 @@ export const VESSEL_LINKED_CORE_HREFS = [
  * Pages crew_limited (Invite Crew) accounts may use. Fixed set — not grantable
  * by the vessel manager.
  */
+/** Free crew: manual logging, up to 3 vessels, and online crew records. */
+export const CREW_FREE_ALLOWED_HREFS = [
+  '/dashboard',
+  '/dashboard/current',
+  '/dashboard/calendar',
+  '/dashboard/vessels',
+  '/dashboard/vessel-history',
+  '/dashboard/career-documents',
+  '/dashboard/applications',
+  '/dashboard/inbox',
+  '/dashboard/profile',
+  '/dashboard/privacy',
+  '/dashboard/settings',
+  '/dashboard/feedback',
+  '/dashboard/subscription',
+] as const;
+
 export const CREW_LIMITED_ALLOWED_HREFS = [
   '/dashboard',
   '/dashboard/current',
@@ -109,6 +126,9 @@ export const CREW_LIMITED_ALLOWED_HREFS = [
   '/dashboard/training-signoffs',
   '/dashboard/feedback',
   '/dashboard/career-documents',
+  '/dashboard/career-progress',
+  '/dashboard/applications',
+  '/dashboard/export',
   '/dashboard/subscription',
   '/dashboard/vessel-history',
 ] as const;

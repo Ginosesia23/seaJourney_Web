@@ -8,12 +8,11 @@ import {
   hasActiveSubscription,
 } from '@/supabase/database/subscription-helpers';
 import {
+  assignmentGrantsPlusCrewFeatures,
   vesselTierToCrewFeatureBoost,
   type CrewVesselFeatureBoost,
   type CrewVesselFeatureBoostState,
 } from '@/lib/crew-vessel-feature-boost';
-import { VESSEL_PLANS_THAT_PAUSE_CREW_BILLING } from '@/lib/vessel-crew-plan-constants';
-import { hasApprovedVesselPlanCoverage } from '@/lib/vessel-plan-coverage';
 
 type ManagerRow = {
   id: string;
@@ -33,10 +32,10 @@ function boostRank(boost: CrewVesselFeatureBoost | null): number {
 
 function assignmentVesselTierRank(tier: string | null | undefined): number {
   const t = canonicalizeVesselTier(tier);
-  if (t === 'vessel_fleet') return 4;
-  if (t === 'vessel_pro') return 3;
-  if (t === 'vessel_basic') return 2;
-  if (t === 'vessel_lite') return 1;
+  if (t === 'vessel_plus' || t === 'vessel_fleet' || t === 'vessel_pro' || t === 'vessel_basic') {
+    return 2;
+  }
+  if (t === 'vessel_standard' || t === 'vessel_lite') return 1;
   return 0;
 }
 
@@ -78,22 +77,45 @@ function managerGrantsCrewFeatureBoost(manager: ManagerRow | null): CrewVesselFe
 }
 
 async function bestBoostFromAssignments(
-  assignmentVesselIds: string[],
+  assignments: Array<{
+    vessel_id: string;
+    grandfather_crew_boost?: boolean | null;
+    plus_premium_included?: boolean | null;
+    seat_billing_approved?: boolean | null;
+  }>,
   crewUserId: string,
 ): Promise<CrewVesselFeatureBoostState> {
   let best: CrewVesselFeatureBoost | null = null;
   let bestVesselId: string | null = null;
   let bestManagerTier: string | null = null;
   let bestAssignmentTierRank = -1;
+  let assignedVesselId: string | null = null;
 
-  for (const vesselId of assignmentVesselIds) {
+  const vesselIds = assignments.map((assignment) => assignment.vessel_id);
+  const [{ data: coverageRows }, { data: crewRow }] = await Promise.all([
+    supabaseAdmin
+      .from('vessel_plan_coverage_requests')
+      .select('vessel_id, status')
+      .eq('crew_user_id', crewUserId)
+      .eq('status', 'approved')
+      .in('vessel_id', vesselIds),
+    supabaseAdmin
+      .from('users')
+      .select('personal_plan_paused_for_vessel_id')
+      .eq('id', crewUserId)
+      .maybeSingle(),
+  ]);
+  const approvedCoverage = new Set(
+    (coverageRows || []).map((row) => row.vessel_id as string),
+  );
+  const pausedVesselId =
+    (crewRow?.personal_plan_paused_for_vessel_id as string | null) ?? null;
+
+  for (const assignment of assignments) {
+    const vesselId = assignment.vessel_id;
     const manager = await managerForVessel(vesselId);
     if (manager?.id === crewUserId) continue;
-    const managerTierCanon = canonicalizeVesselTier(manager?.subscription_tier);
-    if (VESSEL_PLANS_THAT_PAUSE_CREW_BILLING.has(managerTierCanon)) {
-      const approved = await hasApprovedVesselPlanCoverage(crewUserId, vesselId);
-      if (!approved) continue;
-    }
+    if (!assignedVesselId) assignedVesselId = vesselId;
 
     const assignmentRank = assignmentVesselTierRank(manager?.subscription_tier);
     if (assignmentRank > bestAssignmentTierRank) {
@@ -101,7 +123,22 @@ async function bestBoostFromAssignments(
       bestManagerTier = manager?.subscription_tier ?? null;
     }
 
-    const boost = managerGrantsCrewFeatureBoost(manager);
+    const plusApproved = assignmentGrantsPlusCrewFeatures({
+      managerTier: manager?.subscription_tier,
+      managerActive: !!manager && hasActiveSubscription(manager),
+      grandfatherCrewBoost: Boolean(assignment.grandfather_crew_boost),
+      plusPremiumIncluded: Boolean(assignment.plus_premium_included),
+      seatBillingApproved: Boolean(assignment.seat_billing_approved),
+      coverageApproved: approvedCoverage.has(vesselId),
+      pausedForVessel: pausedVesselId === vesselId,
+    });
+    const managerBoost = managerGrantsCrewFeatureBoost(manager);
+    const boost =
+      managerBoost === 'premium' || assignment.grandfather_crew_boost
+        ? plusApproved
+          ? 'premium'
+          : null
+        : managerBoost;
     if (boostRank(boost) > boostRank(best)) {
       best = boost;
       bestVesselId = vesselId;
@@ -123,6 +160,7 @@ async function bestBoostFromAssignments(
     vesselId: bestVesselId,
     vesselName,
     managerTier: bestManagerTier,
+    assignedVesselId,
   };
 }
 
@@ -132,16 +170,29 @@ export async function resolveCrewVesselFeatureBoostForUser(
 ): Promise<CrewVesselFeatureBoostState> {
   const { data: assignments, error } = await supabaseAdmin
     .from('vessel_assignments')
-    .select('vessel_id')
+    .select('vessel_id, plus_premium_included, grandfather_crew_boost, seat_billing_approved')
     .eq('user_id', userId)
     .is('end_date', null);
 
   if (error || !assignments?.length) {
-    return { boost: null, vesselId: null, vesselName: null, managerTier: null };
+    return {
+      boost: null,
+      vesselId: null,
+      vesselName: null,
+      managerTier: null,
+      assignedVesselId: null,
+    };
   }
 
-  const vesselIds = assignments.map((a) => a.vessel_id as string);
-  return bestBoostFromAssignments(vesselIds, userId);
+  return bestBoostFromAssignments(
+    assignments.map((a) => ({
+      vessel_id: a.vessel_id as string,
+      grandfather_crew_boost: Boolean(a.grandfather_crew_boost),
+      plus_premium_included: Boolean(a.plus_premium_included),
+      seat_billing_approved: Boolean(a.seat_billing_approved),
+    })),
+    userId,
+  );
 }
 
 /** Server-side: feature boost only (for subscription gates). */

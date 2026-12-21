@@ -2497,7 +2497,7 @@ export default function CrewRotationPage() {
     return (
       <div className="space-y-6 p-4 md:p-6">
         <VesselPremiumFeatureGate
-          title="Available on Vessel Premium"
+          title="Available on SeaJourney Standard and Plus"
           featureLabel="Leave planner"
           description="Plan crew leave and rotations, track who is on board, and keep days owed synced with your roster."
         />

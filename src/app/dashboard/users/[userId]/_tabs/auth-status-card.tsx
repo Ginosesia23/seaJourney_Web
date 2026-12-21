@@ -213,7 +213,11 @@ export function AuthStatusCard({
             : 'This user can no longer sign in.'),
       });
       setDeleteOpen(false);
-      router.push('/dashboard/users');
+      router.push(
+        targetRole === 'vessel'
+          ? '/dashboard/vessel-subscriptions'
+          : '/dashboard/crew-subscriptions',
+      );
     } catch (err) {
       toast({
         title: 'Delete failed',

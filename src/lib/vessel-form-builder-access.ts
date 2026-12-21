@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 
-import { hasVesselPremiumPlusFeatures } from '@/supabase/database/subscription-helpers';
+import { hasVesselPlanFeatures } from '@/supabase/database/subscription-helpers';
 
 export const FORM_BUILDER_TIER_MESSAGE =
-  'Form Builder requires Vessel Premium, Professional, or Fleet';
+  'Form Builder requires a SeaJourney Standard or Plus vessel plan';
 
 export type FormBuilderProfile = {
   role?: string | null;
@@ -28,7 +28,7 @@ export function formBuilderAccessDenied(profile: FormBuilderProfile): NextRespon
   const role = (profile.role || '').toLowerCase();
   if (role === 'admin') return null;
 
-  if (role === 'vessel' && !hasVesselPremiumPlusFeatures(profile)) {
+  if (role === 'vessel' && !hasVesselPlanFeatures(profile)) {
     return NextResponse.json({ error: FORM_BUILDER_TIER_MESSAGE }, { status: 402 });
   }
 
@@ -38,5 +38,5 @@ export function formBuilderAccessDenied(profile: FormBuilderProfile): NextRespon
 /** Client-side mirror of the API gate for vessel managers. */
 export function canUseVesselFormBuilder(profile: unknown): boolean {
   if (!profile) return false;
-  return hasVesselPremiumPlusFeatures(profile);
+  return hasVesselPlanFeatures(profile);
 }

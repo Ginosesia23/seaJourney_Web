@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/form';
 import { useToast } from '@/hooks/use-toast';
 import { useSupabase, useUser } from '@/supabase';
+import { authFailureReason, track } from '@/lib/analytics';
 import {
   Anchor,
   Compass,
@@ -89,6 +90,11 @@ function VesselSignupPageInner() {
     }
   }, [user, isUserLoading, router, redirectParam]);
 
+  useEffect(() => {
+    if (isCheckingUser) return;
+    track('auth_mode_changed', { mode: 'vessel_signup' });
+  }, [isCheckingUser]);
+
   const handleSignup = async (data: VesselSignupFormValues) => {
     setIsLoading(true);
     try {
@@ -111,6 +117,7 @@ function VesselSignupPageInner() {
       });
 
       if (authError) {
+        track('signup_failed', { reason: authFailureReason(authError.message), account: 'vessel' });
         if (
           authError.message.includes('already registered') ||
           authError.message.includes('already exists')
@@ -363,6 +370,7 @@ function VesselSignupPageInner() {
       }
     } catch (error: any) {
       console.error('Vessel signup failed:', error);
+      track('signup_failed', { reason: authFailureReason(error?.message), account: 'vessel' });
       toast({
         title: 'Signup Failed',
         description:

@@ -520,18 +520,18 @@ export default function AISImportPage() {
         <VesselPremiumFeatureGate
           title={
             isVesselManager
-              ? 'Available on Vessel Premium'
-              : 'Available on Premium or Professional'
+              ? 'Available on SeaJourney Plus'
+              : 'Available on Crew Paid'
           }
           featureLabel="AIS history import"
           plansLabel={
             isVesselManager
-              ? 'Vessel Premium, Vessel Professional, and Fleet'
-              : 'Premium and Professional'
+              ? 'SeaJourney Plus after the first payment'
+              : 'Crew Paid'
           }
           description={
             isVesselManager
-              ? 'Import historical vessel states from AIS when your vessel is on Premium or Professional.'
+              ? 'Import historical vessel states from AIS. Included on Plus after the first successful payment.'
               : 'Import historical vessel states from AIS into your personal sea-time calendar.'
           }
         />

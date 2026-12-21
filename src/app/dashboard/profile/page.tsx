@@ -34,6 +34,7 @@ import {
   buildVesselUpdatePayloadFromForm,
 } from '@/lib/vessel-details-form';
 import { cn } from '@/lib/utils';
+import { track } from '@/lib/analytics';
 import type { VesselAssignment, Vessel, UserProfile, PositionHistory, StateLog } from '@/lib/types';
 import { calculateStandbyDays } from '@/lib/standby-calculation';
 import { Progress } from '@/components/ui/progress';
@@ -671,6 +672,7 @@ function CareerTab({ userId }: { userId?: string }) {
           .eq('id', editingPosition.id);
 
         if (error) throw error;
+        track('career_position_updated', { action: 'updated' });
         toast({
           title: 'Success',
           description: 'Position updated successfully.',
@@ -682,6 +684,7 @@ function CareerTab({ userId }: { userId?: string }) {
           .insert(positionData);
 
         if (error) throw error;
+        track('career_position_updated', { action: 'added' });
         toast({
           title: 'Success',
           description: 'Position added successfully.',
@@ -1494,6 +1497,7 @@ function VesselStartDateCard({ userProfile }: { userProfile: UserProfile | null 
       await updateUserProfile(supabase, user.id, {
         startDate: startDate ? format(startDate, 'yyyy-MM-dd') : null,
       });
+      track('profile_updated', { field: 'start_date' });
 
       toast({
         title: 'Start Date Updated',
@@ -1906,6 +1910,7 @@ function VesselDetailsPage({ userProfile, vessel, vesselData }: { userProfile: U
         }
       }
 
+      track('vessel_updated', { source: 'profile' });
       toast({
         title: 'Vessel Updated',
         description: 'Vessel details have been saved successfully.',

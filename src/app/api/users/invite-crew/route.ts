@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { findUserProfileByEmail } from '@/lib/admin/lookup-user-by-email';
 import { createVesselAssignment } from '@/supabase/database/queries';
-import { getVesselManagerCrewLimit } from '@/lib/vessel-crew-limit';
+import { canGrantPremiumInclusionOnVessel } from '@/lib/vessel-crew-inclusion';
 import { approveVesselPlanCoverageForInvite } from '@/lib/vessel-plan-coverage';
 import { reconcileCrewPersonalPlanForUser } from '@/lib/crew-personal-plan-on-vessel';
+import { syncVesselSeatQuantityForManager } from '@/lib/vessel-seats';
 import { Resend } from 'resend';
 import { sendWelcomeEmail } from '@/lib/welcome-email';
 import { EMAIL_PRIMARY_BLUE } from '@/lib/email-colors';
@@ -30,56 +31,6 @@ export async function POST(req: NextRequest) {
 
     const assignedPosition =
       typeof position === 'string' && position.trim().length > 0 ? position.trim() : null;
-
-    // Check crew limit if vesselUserId is provided (vessel manager inviting)
-    if (vesselUserId) {
-      // Get vessel manager's subscription tier and status
-      const { data: vesselUser, error: vesselUserError } = await supabaseAdmin
-        .from('users')
-        .select('subscription_tier, subscription_status, cancel_at_period_end, current_period_end')
-        .eq('id', vesselUserId)
-        .single();
-
-      if (vesselUserError) {
-        console.error('[INVITE CREW] Error fetching vessel user:', vesselUserError);
-        // Continue anyway - worst case they'll hit the limit on the frontend
-      } else if (vesselUser) {
-        const crewLimit = getVesselManagerCrewLimit(vesselUser);
-
-        // Only check limit if it's not unlimited
-        if (crewLimit !== Infinity) {
-          // Count current active crew assignments for this vessel
-          const { data: assignments, error: countError } = await supabaseAdmin
-            .from('vessel_assignments')
-            .select('id', { count: 'exact', head: false })
-            .eq('vessel_id', vesselId)
-            .is('end_date', null); // Active assignments only
-
-          if (countError) {
-            console.error('[INVITE CREW] Error counting crew assignments:', countError);
-            return NextResponse.json(
-              { error: 'Failed to check crew limit', details: countError.message },
-              { status: 500 }
-            );
-          }
-
-          const currentCrewCount = assignments?.length || 0;
-          
-          if (currentCrewCount >= crewLimit) {
-            return NextResponse.json(
-              { 
-                error: 'Crew limit reached', 
-                message: `Your ${vesselUser.subscription_tier?.replace('vessel_', '').replace('_', ' ').toUpperCase() || 'current'} plan allows a maximum of ${crewLimit} crew members. You currently have ${currentCrewCount} crew members. Please upgrade your plan to invite more crew members.`,
-                currentCount: currentCrewCount,
-                limit: crewLimit
-              },
-              { status: 400 }
-            );
-          }
-        }
-      }
-    }
-
     // Validate email format
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email)) {
@@ -244,6 +195,24 @@ export async function POST(req: NextRequest) {
     // Create vessel assignment (+ optional career history so position shows on profile)
     const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD format
     try {
+      let plusPremiumIncluded = false;
+      if (vesselUserId) {
+        const { data: mgr } = await supabaseAdmin
+          .from('users')
+          .select('subscription_tier')
+          .eq('id', vesselUserId)
+          .maybeSingle();
+        try {
+          const inclusion = await canGrantPremiumInclusionOnVessel({
+            vesselId,
+            managerTier: mgr?.subscription_tier ?? null,
+          });
+          plusPremiumIncluded = inclusion.include;
+        } catch (incErr) {
+          console.error('[INVITE CREW] inclusion check failed:', incErr);
+        }
+      }
+
       await createVesselAssignment(
         supabaseAdmin as any,
         {
@@ -252,6 +221,9 @@ export async function POST(req: NextRequest) {
           startDate: today,
           endDate: null, // Active assignment
           position: assignedPosition,
+          plusPremiumIncluded,
+          seatBillingApproved: true,
+          skipCrewVesselLimit: true,
         }
       );
       // Vessel initiated the invite — approve plan coverage immediately.
@@ -264,6 +236,14 @@ export async function POST(req: NextRequest) {
         await reconcileCrewPersonalPlanForUser(userId);
       } catch (coverageError) {
         console.error('[INVITE CREW] Plan coverage auto-approve failed:', coverageError);
+      }
+      if (vesselUserId) {
+        void syncVesselSeatQuantityForManager({
+          managerUserId: vesselUserId,
+          vesselId,
+          actorUserId: vesselUserId,
+          reason: 'invite_crew',
+        }).catch((e) => console.error('[INVITE CREW] seat sync failed', e));
       }
     } catch (assignmentError: any) {
       console.error('[INVITE CREW] Error creating vessel assignment:', assignmentError);

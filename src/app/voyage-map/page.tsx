@@ -245,7 +245,7 @@ export default function VoyageMapPage() {
                 Open the real passage map in your dashboard
               </h2>
               <p className="mt-2 text-sm sm:text-base" style={{ color: 'var(--wk-text-soft)' }}>
-                Crew Professional and Vessel Premium unlock live AIS samples, month caches,
+                Crew Paid and SeaJourney Standard or Plus unlock live AIS samples, month caches,
                 and your actual voyage history on the same chart engine.
               </p>
             </div>

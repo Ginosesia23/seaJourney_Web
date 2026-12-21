@@ -13,7 +13,7 @@ import { format } from 'date-fns';
 import { Skeleton } from '../ui/skeleton';
 import { UserProfile, Vessel } from '@/lib/types';
 import { getVesselStateLogs, getPassageLogs, getBridgeWatchLogs } from '@/supabase/database/queries';
-import { hasActiveSubscription } from '@/supabase/database/subscription-helpers';
+import { crewVesselLimit, hasActiveSubscription } from '@/supabase/database/subscription-helpers';
 import { formatSubscriptionTierLabel } from '@/lib/subscription-tier-labels';
 
 function SubscriptionSkeleton() {
@@ -241,9 +241,8 @@ export function SubscriptionCard() {
   const tierLower = subscriptionTier.toLowerCase();
   
   // For crew accounts
-  const hasUnlimitedVessels = (tierLower === 'premium' || tierLower === 'pro') && isActive;
   const hasPremiumFeatures = (tierLower === 'premium' || tierLower === 'pro') && isActive;
-  const vesselLimit = hasUnlimitedVessels ? null : 3;
+  const vesselLimit = crewVesselLimit(userProfileRaw ?? userProfile);
   
   // For vessel accounts
   const getCrewLimit = (): number | null => {

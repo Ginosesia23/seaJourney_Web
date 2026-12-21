@@ -10,18 +10,44 @@ export function getSubscriptionTierAccentColor(
 
   switch (t) {
     case 'standard':
+    case 'vessel_standard':
     case 'vessel_lite':
       return '#0ea5e9'; // sky / blue
     case 'premium':
+    case 'vessel_plus':
     case 'vessel_basic':
-      return '#8b5cf6'; // violet / purple
     case 'pro':
     case 'professional':
     case 'vessel_pro':
-      return '#10b981'; // emerald / green
     case 'vessel_fleet':
-      return '#f97316'; // orange
+      return '#8b5cf6'; // violet / purple
     default:
       return null;
   }
+}
+
+/** Brand mark used on plan cards and the dashboard sidebar. */
+export function getSubscriptionBrandMark(
+  tier: string | null | undefined,
+): 'standard' | 'plus' | 'free' {
+  const t = (tier || '').toLowerCase().trim();
+  if (
+    t === 'standard' ||
+    t === 'vessel_standard' ||
+    t === 'vessel_lite'
+  ) {
+    return 'standard';
+  }
+  if (
+    t === 'premium' ||
+    t === 'pro' ||
+    t === 'professional' ||
+    t === 'vessel_plus' ||
+    t === 'vessel_basic' ||
+    t === 'vessel_pro' ||
+    t === 'vessel_fleet'
+  ) {
+    return 'plus';
+  }
+  return 'free';
 }

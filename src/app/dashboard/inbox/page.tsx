@@ -1,5 +1,7 @@
 'use client';
 
+import { CrewSeatNotice } from '@/components/dashboard/crew-seat-notice';
+
 import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useUser, useSupabase } from '@/supabase';
@@ -503,48 +505,32 @@ export default function InboxPage() {
               setSeaTimeRequests([]);
             }
 
-            // Plan coverage requests (RLS returns all pending for vessels this account manages)
+            // Plan coverage requests for crew who are still assigned to the vessel
             try {
-              const { data: coverageRows, error: coverageError } = await supabase
-                .from('vessel_plan_coverage_requests')
-                .select('*')
-                .eq('status', 'pending')
-                .order('created_at', { ascending: false });
-
-              if (coverageError) {
-                console.error('[INBOX] Error fetching plan coverage requests:', coverageError);
+              const token = session?.access_token;
+              if (!token) {
                 setPlanCoverageRequests([]);
               } else {
-                const crewIds = [
-                  ...new Set((coverageRows || []).map((r) => r.crew_user_id as string)),
-                ];
-                let crewById: Record<string, (typeof planCoverageRequests)[number]['crew']> = {};
-                if (crewIds.length) {
-                  const { data: crewRows } = await supabase
-                    .from('users')
-                    .select('id, email, first_name, last_name, username')
-                    .in('id', crewIds);
-                  for (const row of crewRows || []) {
-                    crewById[row.id as string] = row;
-                  }
-                }
-                const viewerEmail = (user.email || '').trim().toLowerCase();
-                setPlanCoverageRequests(
-                  (coverageRows || [])
-                    .filter((r) => {
+                const coverageRes = await fetch('/api/vessel-plan-coverage', {
+                  headers: { Authorization: `Bearer ${token}` },
+                });
+                const coverageJson = await coverageRes.json().catch(() => ({}));
+                if (!coverageRes.ok) {
+                  console.error('[INBOX] Error fetching plan coverage requests:', coverageJson);
+                  setPlanCoverageRequests([]);
+                } else {
+                  const coverageRows = Array.isArray(coverageJson.requests)
+                    ? coverageJson.requests
+                    : [];
+                  const viewerEmail = (user.email || '').trim().toLowerCase();
+                  setPlanCoverageRequests(
+                    coverageRows.filter((r: { crew_user_id?: string; crew?: { email?: string | null } }) => {
                       if (r.crew_user_id === user.id) return false;
-                      const crewEmail = (
-                        crewById[r.crew_user_id as string]?.email || ''
-                      )
-                        .trim()
-                        .toLowerCase();
+                      const crewEmail = (r.crew?.email || '').trim().toLowerCase();
                       return !viewerEmail || !crewEmail || crewEmail !== viewerEmail;
-                    })
-                    .map((r) => ({
-                      ...r,
-                      crew: crewById[r.crew_user_id as string] || null,
-                    })) as typeof planCoverageRequests,
-                );
+                    }) as typeof planCoverageRequests,
+                  );
+                }
               }
 
               let sentTestimonialQuery = supabase
@@ -865,7 +851,7 @@ export default function InboxPage() {
         title: action === 'approve' ? 'Coverage approved' : 'Coverage declined',
         description:
           action === 'approve'
-            ? 'Their personal plan can now pause under your vessel subscription.'
+            ? 'Their personal plan is now paused under your vessel subscription. If they are signed off, it resumes on their next billing cycle.'
             : 'They will keep their personal plan active.',
       });
       refreshActivityRail({ silent: true });
@@ -4128,6 +4114,9 @@ export default function InboxPage() {
             </div>
             );
           })()}
+          {action === 'approve' && userProfile?.role === 'vessel' && selectedCaptaincyRequest && !selectedCaptaincyRequest.vessel_approved_by && (
+            <CrewSeatNotice profile={userProfileRaw} />
+          )}
           <DialogFooter>
             {selectedCaptaincyRequest && (() => {
               const vesselApproved = !!selectedCaptaincyRequest.vessel_approved_by;
@@ -4290,7 +4279,7 @@ export default function InboxPage() {
             <DialogDescription>
               {action === 'approve'
                 ? 'Approving lets this crew member pause their personal SeaJourney plan and use your vessel subscription while assigned.'
-                : 'Declining keeps their personal plan active. They will not fall under your vessel billing.'}
+                : 'Declining keeps their personal plan active. Their active assignment still counts towards your crew seats.'}
             </DialogDescription>
           </DialogHeader>
           {selectedPlanCoverageRequest && (
@@ -4315,6 +4304,7 @@ export default function InboxPage() {
                   {selectedPlanCoverageRequest.vessel_name}
                 </span>
               </div>
+              {action === 'approve' && <CrewSeatNotice profile={userProfileRaw} />}
               {action === 'reject' && (
                 <div className="space-y-2 pt-2">
                   <Label htmlFor="plan-coverage-reason">Reason</Label>
@@ -4354,7 +4344,7 @@ export default function InboxPage() {
                   Processing...
                 </>
               ) : action === 'approve' ? (
-                'Approve'
+                'Confirm coverage'
               ) : (
                 'Decline'
               )}

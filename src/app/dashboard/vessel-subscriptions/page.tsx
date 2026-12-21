@@ -1,13 +1,25 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
-import { useUser, useSupabase } from '@/supabase';
-import { useDoc } from '@/supabase/database';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Button } from '@/components/ui/button';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import {
+  ArrowUpRight,
+  CreditCard,
+  Loader2,
+  MoreHorizontal,
+  Search,
+  Ship,
+  Unlink,
+} from 'lucide-react';
+
+import { DashboardHeader } from '@/components/dashboard/dashboard-home-ui';
+import {
+  AdminManualPlanDialog,
+  AdminStripePlanDialog,
+  type AdminManageAccount,
+} from '@/components/admin/admin-subscription-dialogs';
+import { AdminVesselSeatPanel } from '@/components/admin/admin-vessel-seat-panel';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,322 +30,464 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { 
-  Ship, 
-  Calendar,
-  Loader2,
-  ChevronDown,
-  ChevronRight,
-  CreditCard,
-  Users,
-  CheckCircle2,
-  XCircle,
-  AlertTriangle,
-  User,
-  Unlink,
-} from 'lucide-react';
-import type { UserProfile, Vessel } from '@/lib/types';
-import { format } from 'date-fns';
-import React from 'react';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
+import {
+  formatAdminBillingDate,
+  normalizeAdminBillingStatus,
+  type AdminPlanPrice,
+} from '@/lib/admin/account-format';
+import {
+  MANUAL_CREW_TIERS,
+  MANUAL_VESSEL_TIERS,
+  defaultTierForAdminRole,
+  normalizeAdminRole,
+  normalizeAdminStatus,
+} from '@/lib/admin/manual-subscription';
 import { formatSubscriptionTierLabel } from '@/lib/subscription-tier-labels';
+import { cn } from '@/lib/utils';
+import { useSupabase, useUser } from '@/supabase';
+import { useDoc } from '@/supabase/database';
+import type { UserProfile } from '@/lib/types';
 
-interface VesselSubscriptionData {
-  vessel: Vessel & { isOfficial: boolean; vesselManagerId?: string | null };
-  vesselManager: {
-    id: string;
-    email: string;
-    firstName: string | null;
-    lastName: string | null;
-    subscriptionTier: string;
-    subscriptionStatus: string;
-    stripeCustomerId: string | null;
-    stripeSubscriptionId: string | null;
-    currentPeriodEnd: string | null;
-    cancelAtPeriodEnd: boolean | null;
-  };
-  totalCrewCount: number; // All crew tracking the vessel
-  crewCountTowardLimit: number; // Only crew that counts toward subscription limit
-  restrictions: {
-    crewLimit: number | null;
-    vesselLimit: number | null;
-    canGenerateDocuments: boolean;
-  };
+type VesselAccountRow = {
+  key: string;
+  vesselId: string | null;
+  vesselName: string;
+  isOfficial: boolean;
+  managerId: string | null;
+  managerName: string;
+  managerEmail: string;
+  subscriptionTier: string;
+  subscriptionStatus: string;
+  stripeCustomerId: string | null;
+  stripeSubscriptionId: string | null;
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean | null;
+  pendingSubscriptionTier: string | null;
+  pendingChangeEffectiveAt: string | null;
+  totalCrewCount: number;
+  billableSeats: number;
+  grandfatheredSeats: number;
+};
+
+function statusClass(status: string) {
+  const value = normalizeAdminBillingStatus(status);
+  if (value === 'active') return 'text-emerald-600';
+  if (value === 'past-due') return 'text-amber-600';
+  return 'text-muted-foreground';
 }
 
-export default function VesselSubscriptionsPage() {
+export default function VesselAccountsPage() {
   const { user } = useUser();
   const { supabase } = useSupabase();
+  const router = useRouter();
   const { toast } = useToast();
-  const [vesselSubscriptions, setVesselSubscriptions] = useState<VesselSubscriptionData[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
-  const [unlinkTarget, setUnlinkTarget] = useState<VesselSubscriptionData | null>(null);
-  const [isUnlinking, setIsUnlinking] = useState(false);
+  const { data: userProfileRaw, isLoading: isLoadingProfile } = useDoc<UserProfile>(
+    'users',
+    user?.id,
+  );
 
-  // Fetch user profile to check if admin
-  const { data: userProfileRaw, isLoading: isLoadingProfile } = useDoc<UserProfile>('users', user?.id);
-  
   const userProfile = useMemo(() => {
     if (!userProfileRaw) return null;
-    const role = (userProfileRaw as any).role || userProfileRaw.role || 'crew';
-    return {
-      ...userProfileRaw,
-      role: role,
-    } as UserProfile;
+    const role = (userProfileRaw as { role?: string }).role || userProfileRaw.role || 'crew';
+    return { ...userProfileRaw, role } as UserProfile;
   }, [userProfileRaw]);
-
   const isAdmin = userProfile?.role === 'admin';
 
-  // Get crew limit based on subscription tier
-  const getCrewLimit = (tier: string | undefined, status: string | undefined): number | null => {
-    if (!tier || (status || '').toLowerCase() !== 'active') {
-      return null;
-    }
-    
-    const tierLower = tier.toLowerCase();
-    switch (tierLower) {
-      case 'vessel_lite':
-        return 15;
-      case 'vessel_basic':
-        return 30;
-      case 'vessel_pro':
-      case 'vessel_fleet':
-        return null; // Unlimited
-      default:
-        return null;
-    }
-  };
+  useEffect(() => {
+    if (!isLoadingProfile && userProfile && !isAdmin) router.push('/dashboard');
+  }, [isAdmin, isLoadingProfile, userProfile, router]);
 
-  // Get vessel limit for fleet tier
-  const getVesselLimit = (tier: string | undefined, status: string | undefined): number | null => {
-    if (!tier || (status || '').toLowerCase() !== 'active') {
-      return null;
-    }
-    
-    const tierLower = tier.toLowerCase();
-    if (tierLower === 'vessel_fleet') {
-      return 3; // Fleet includes 3 vessels
-    }
-    return null;
-  };
+  const [rows, setRows] = useState<VesselAccountRow[]>([]);
+  const [prices, setPrices] = useState<AdminPlanPrice[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isPricesLoading, setIsPricesLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [planFilter, setPlanFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [kindFilter, setKindFilter] = useState('all');
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [savingUserId, setSavingUserId] = useState<string | null>(null);
+  const [stripeAccount, setStripeAccount] = useState<AdminManageAccount | null>(null);
+  const [manualAccount, setManualAccount] = useState<AdminManageAccount | null>(null);
+  const [manualRole, setManualRole] = useState('vessel');
+  const [manualTier, setManualTier] = useState('vessel_standard');
+  const [manualStatus, setManualStatus] = useState('inactive');
+  const [unlinkTarget, setUnlinkTarget] = useState<VesselAccountRow | null>(null);
+  const [isUnlinking, setIsUnlinking] = useState(false);
+  const [migrationPreview, setMigrationPreview] = useState<{
+    candidates: number;
+    scheduled: number;
+    converted: number;
+    skipped: number;
+    failed: number;
+  } | null>(null);
+  const [isPreviewingMigration, setIsPreviewingMigration] = useState(false);
+  const [isRunningMigration, setIsRunningMigration] = useState(false);
+  const [confirmMigration, setConfirmMigration] = useState(false);
 
-  // Check if can generate documents (Pro tier or higher)
-  const canGenerateDocuments = (tier: string | undefined, status: string | undefined): boolean => {
-    if (!tier || (status || '').toLowerCase() !== 'active') {
-      return false;
-    }
-    const tierLower = tier.toLowerCase();
-    return tierLower === 'vessel_pro' || tierLower === 'vessel_fleet';
-  };
+  const authFetch = useCallback(
+    async (url: string, init: RequestInit = {}) => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error('Not signed in');
+      return fetch(url, {
+        ...init,
+        headers: {
+          ...init.headers,
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+    },
+    [supabase],
+  );
 
-  const formatBillingDate = (currentPeriodEnd: string | null): string => {
-    if (!currentPeriodEnd) return 'N/A';
-    try {
-      return format(new Date(currentPeriodEnd), 'dd MMM yyyy');
-    } catch {
-      return 'Invalid date';
-    }
-  };
-
-  // Toggle row expansion
-  const toggleRow = (vesselId: string) => {
-    setExpandedRows(prev => {
-      const newSet = new Set(prev);
-      if (newSet.has(vesselId)) {
-        newSet.delete(vesselId);
-      } else {
-        newSet.add(vesselId);
-      }
-      return newSet;
-    });
-  };
-
-  const fetchVesselSubscriptions = useCallback(async () => {
+  const loadAccounts = useCallback(async () => {
     if (!isAdmin || !user?.id) {
       setIsLoading(false);
       return;
     }
-
     setIsLoading(true);
     try {
-      // Fetch all vessels
-      const { data: allVessels, error: vesselsError } = await supabase
-        .from('vessels')
-        .select('*')
-        .order('name', { ascending: true });
+      const [{ data: vessels, error: vesselsError }, { data: managers, error: managersError }] =
+        await Promise.all([
+          supabase.from('vessels').select('*').order('name', { ascending: true }),
+          supabase
+            .from('users')
+            .select(
+              'id, email, first_name, last_name, subscription_tier, subscription_status, stripe_customer_id, stripe_subscription_id, current_period_end, cancel_at_period_end, pending_subscription_tier, pending_change_effective_at, active_vessel_id',
+            )
+            .eq('role', 'vessel'),
+        ]);
 
-      if (vesselsError) {
-        console.error('[VESSEL SUBSCRIPTIONS] Error fetching vessels:', vesselsError);
-        setIsLoading(false);
+      if (vesselsError || managersError) {
+        toast({
+          variant: 'destructive',
+          title: 'Could not load vessel accounts',
+          description: vesselsError?.message || managersError?.message,
+        });
+        setRows([]);
         return;
       }
 
-      // Fetch all vessel managers (users with role 'vessel')
-      const { data: vesselManagers, error: managersError } = await supabase
-        .from('users')
-        .select('id, email, first_name, last_name, subscription_tier, subscription_status, stripe_customer_id, stripe_subscription_id, current_period_end, cancel_at_period_end, active_vessel_id')
-        .eq('role', 'vessel');
-
-      if (managersError) {
-        console.error('[VESSEL SUBSCRIPTIONS] Error fetching vessel managers:', managersError);
-        setIsLoading(false);
-        return;
-      }
-
-      // Fetch active crew counts per vessel
-      const { data: allAssignments, error: assignmentsError } = await supabase
+      const { data: assignments } = await supabase
         .from('vessel_assignments')
-        .select('vessel_id, user_id')
+        .select('vessel_id, user_id, grandfather_crew_boost')
         .is('end_date', null);
 
-      if (assignmentsError) {
-        console.error('[VESSEL SUBSCRIPTIONS] Error fetching assignments:', assignmentsError);
-      }
-
-      // Fetch approved sea time access requests (these count toward limit for non-official vessels)
-      const { data: approvedRequests, error: requestsError } = await supabase
-        .from('vessel_sea_time_access_requests')
-        .select('vessel_id, crew_user_id')
-        .eq('status', 'approved');
-
-      if (requestsError) {
-        console.error('[VESSEL SUBSCRIPTIONS] Error fetching approved requests:', requestsError);
-      }
-
-      // Count total crew per vessel (all crew tracking the vessel)
-      const totalCrewCounts = new Map<string, number>();
-      // Count crew that counts toward limit
-      const crewCountsTowardLimit = new Map<string, Set<string>>(); // vessel_id -> Set of user_ids
-
-      if (allAssignments) {
-        // Get user IDs to filter out vessel accounts
-        const userIds = [...new Set(allAssignments.map(a => a.user_id))];
-        const { data: usersData } = await supabase
+      const userIds = [...new Set((assignments || []).map((row) => row.user_id))];
+      const roleByUser = new Map<string, string>();
+      if (userIds.length > 0) {
+        const { data: assignedUsers } = await supabase
           .from('users')
           .select('id, role')
           .in('id', userIds);
-
-        const userRoleMap = new Map<string, string>();
-        usersData?.forEach(u => userRoleMap.set(u.id, u.role));
-
-        // Create a map of vessel_id -> Set of approved crew_user_ids
-        const approvedCrewByVessel = new Map<string, Set<string>>();
-        approvedRequests?.forEach(req => {
-          if (!approvedCrewByVessel.has(req.vessel_id)) {
-            approvedCrewByVessel.set(req.vessel_id, new Set());
-          }
-          approvedCrewByVessel.get(req.vessel_id)!.add(req.crew_user_id);
-        });
-
-        allAssignments.forEach(assignment => {
-          const userRole = userRoleMap.get(assignment.user_id);
-          if (userRole !== 'vessel') {
-            // Count total crew
-            totalCrewCounts.set(assignment.vessel_id, (totalCrewCounts.get(assignment.vessel_id) || 0) + 1);
-            
-            // Count toward limit if vessel is official OR crew member has approved request
-            const vessel = allVessels?.find(v => v.id === assignment.vessel_id);
-            const isOfficial = vessel && ((vessel as any).is_official === true || (vessel as any).is_official === 'true');
-            const hasApprovedRequest = approvedCrewByVessel.get(assignment.vessel_id)?.has(assignment.user_id);
-            
-            if (isOfficial || hasApprovedRequest) {
-              if (!crewCountsTowardLimit.has(assignment.vessel_id)) {
-                crewCountsTowardLimit.set(assignment.vessel_id, new Set());
-              }
-              crewCountsTowardLimit.get(assignment.vessel_id)!.add(assignment.user_id);
-            }
-          }
-        });
+        for (const assigned of assignedUsers ?? []) {
+          roleByUser.set(assigned.id as string, (assigned.role as string) || 'crew');
+        }
       }
 
-      const managersById = new Map(
-        (vesselManagers || []).map((m) => [m.id as string, m]),
-      );
+      const totalCrew = new Map<string, number>();
+      const counted = new Set<string>();
+      const grandfathered = new Map<string, number>();
+      for (const assignment of assignments ?? []) {
+        if (roleByUser.get(assignment.user_id as string) === 'vessel') continue;
+        const vesselId = assignment.vessel_id as string;
+        const key = vesselId + ':' + assignment.user_id;
+        if (counted.has(key)) continue;
+        counted.add(key);
+        totalCrew.set(vesselId, (totalCrew.get(vesselId) || 0) + 1);
+        if (assignment.grandfather_crew_boost) {
+          grandfathered.set(vesselId, (grandfathered.get(vesselId) || 0) + 1);
+        }
+      }
 
-      // Match vessels with their managers (prefer vessels.vessel_manager_id,
-      // fall back to users.active_vessel_id pointing at this vessel).
-      const vesselSubscriptionData: VesselSubscriptionData[] = (allVessels || []).map(vessel => {
+      const managersById = new Map((managers || []).map((manager) => [manager.id as string, manager]));
+      const linkedManagerIds = new Set<string>();
+
+      const vesselRows: VesselAccountRow[] = (vessels || []).map((vessel) => {
         const managerFromColumn = vessel.vessel_manager_id
           ? managersById.get(vessel.vessel_manager_id as string)
           : undefined;
-        const managerFromActive = vesselManagers?.find(
-          (m) => m.active_vessel_id === vessel.id,
+        const managerFromActive = (managers || []).find(
+          (manager) => manager.active_vessel_id === vessel.id,
         );
         const manager = managerFromColumn || managerFromActive;
-        
-        const subscriptionTier = manager?.subscription_tier || 'free';
-        const subscriptionStatus = manager?.subscription_status || 'inactive';
-        const isOfficial = (vessel as any).is_official === true || (vessel as any).is_official === 'true';
-        
+        if (manager?.id) linkedManagerIds.add(manager.id as string);
+        const managerName = manager
+          ? `${manager.first_name || ''} ${manager.last_name || ''}`.trim() ||
+            (manager.email as string) ||
+            'Manager'
+          : vessel.vessel_manager_id
+            ? 'Manager linked'
+            : 'No manager';
+
         return {
-          vessel: {
-            id: vessel.id,
-            name: vessel.name,
-            type: vessel.type,
-            officialNumber: vessel.imo || vessel.official_number,
-            isOfficial,
-            vesselManagerId: (vessel.vessel_manager_id as string | null) || null,
-          },
-          vesselManager: {
-            id: manager?.id || (vessel.vessel_manager_id as string) || '',
-            email: manager?.email || (vessel.vessel_manager_id ? 'Manager linked (profile missing)' : 'No manager assigned'),
-            firstName: manager?.first_name || null,
-            lastName: manager?.last_name || null,
-            subscriptionTier,
-            subscriptionStatus,
-            stripeCustomerId: manager?.stripe_customer_id || null,
-            stripeSubscriptionId: manager?.stripe_subscription_id || null,
-            currentPeriodEnd: manager?.current_period_end || null,
-            cancelAtPeriodEnd: manager?.cancel_at_period_end || null,
-          },
-          totalCrewCount: totalCrewCounts.get(vessel.id) || 0,
-          crewCountTowardLimit: crewCountsTowardLimit.get(vessel.id)?.size || 0,
-          restrictions: {
-            crewLimit: getCrewLimit(subscriptionTier, subscriptionStatus),
-            vesselLimit: getVesselLimit(subscriptionTier, subscriptionStatus),
-            canGenerateDocuments: canGenerateDocuments(subscriptionTier, subscriptionStatus),
-          },
+          key: `vessel:${vessel.id}`,
+          vesselId: vessel.id as string,
+          vesselName: (vessel.name as string) || 'Untitled vessel',
+          isOfficial: vessel.is_official === true || vessel.is_official === 'true',
+          managerId: (manager?.id as string) || (vessel.vessel_manager_id as string) || null,
+          managerName,
+          managerEmail:
+            (manager?.email as string) ||
+            (vessel.vessel_manager_id ? 'Manager linked (profile missing)' : 'No manager assigned'),
+          subscriptionTier: ((manager?.subscription_tier as string) || 'free').toLowerCase(),
+          subscriptionStatus: normalizeAdminBillingStatus(manager?.subscription_status as string),
+          stripeCustomerId: (manager?.stripe_customer_id as string) || null,
+          stripeSubscriptionId: (manager?.stripe_subscription_id as string) || null,
+          currentPeriodEnd: (manager?.current_period_end as string) || null,
+          cancelAtPeriodEnd: (manager?.cancel_at_period_end as boolean | null) ?? null,
+          pendingSubscriptionTier: (manager?.pending_subscription_tier as string) || null,
+          pendingChangeEffectiveAt: (manager?.pending_change_effective_at as string) || null,
+          totalCrewCount: totalCrew.get(vessel.id as string) || 0,
+          billableSeats: totalCrew.get(vessel.id as string) || 0,
+          grandfatheredSeats: grandfathered.get(vessel.id as string) || 0,
         };
       });
 
-      setVesselSubscriptions(vesselSubscriptionData);
+      const unlinkedManagers: VesselAccountRow[] = (managers || [])
+        .filter((manager) => !linkedManagerIds.has(manager.id as string))
+        .map((manager) => ({
+          key: `manager:${manager.id}`,
+          vesselId: null,
+          vesselName: 'No vessel linked',
+          isOfficial: false,
+          managerId: manager.id as string,
+          managerName:
+            `${manager.first_name || ''} ${manager.last_name || ''}`.trim() ||
+            (manager.email as string) ||
+            'Vessel manager',
+          managerEmail: (manager.email as string) || '',
+          subscriptionTier: ((manager.subscription_tier as string) || 'free').toLowerCase(),
+          subscriptionStatus: normalizeAdminBillingStatus(manager.subscription_status as string),
+          stripeCustomerId: (manager.stripe_customer_id as string) || null,
+          stripeSubscriptionId: (manager.stripe_subscription_id as string) || null,
+          currentPeriodEnd: (manager.current_period_end as string) || null,
+          cancelAtPeriodEnd: (manager.cancel_at_period_end as boolean | null) ?? null,
+          pendingSubscriptionTier: (manager.pending_subscription_tier as string) || null,
+          pendingChangeEffectiveAt: (manager.pending_change_effective_at as string) || null,
+          totalCrewCount: 0,
+          billableSeats: 0,
+          grandfatheredSeats: 0,
+        }));
+
+      setRows([...vesselRows, ...unlinkedManagers]);
     } catch (error) {
-      console.error('[VESSEL SUBSCRIPTIONS] Error:', error);
+      console.error('[vessel accounts]', error);
+      setRows([]);
     } finally {
       setIsLoading(false);
     }
-  }, [isAdmin, user?.id, supabase]);
+  }, [isAdmin, supabase, toast, user?.id]);
+
+  const loadPrices = useCallback(async () => {
+    if (!isAdmin) return;
+    setIsPricesLoading(true);
+    try {
+      const res = await authFetch('/api/admin/vessel-subscription-prices');
+      const json = await res.json().catch(() => ({}));
+      setPrices(Array.isArray(json.prices) ? json.prices : []);
+    } catch (error) {
+      console.error('[vessel accounts] prices', error);
+      setPrices([]);
+    } finally {
+      setIsPricesLoading(false);
+    }
+  }, [authFetch, isAdmin]);
 
   useEffect(() => {
     if (!isAdmin || !user?.id || isLoadingProfile) {
       setIsLoading(false);
       return;
     }
-    void fetchVesselSubscriptions();
-  }, [isAdmin, user?.id, isLoadingProfile, fetchVesselSubscriptions]);
+    void loadAccounts();
+    void loadPrices();
+  }, [isAdmin, user?.id, isLoadingProfile, loadAccounts, loadPrices]);
+
+  const filteredRows = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+    return rows.filter((row) => {
+      if (planFilter !== 'all' && row.subscriptionTier !== planFilter) return false;
+      if (statusFilter !== 'all' && row.subscriptionStatus !== statusFilter) return false;
+      if (kindFilter === 'vessels' && !row.vesselId) return false;
+      if (kindFilter === 'unmanaged' && !(row.vesselId && !row.managerId)) return false;
+      if (kindFilter === 'unlinked' && row.vesselId) return false;
+      if (!query) return true;
+      return [row.vesselName, row.managerName, row.managerEmail]
+        .join(' ')
+        .toLowerCase()
+        .includes(query);
+    });
+  }, [rows, searchTerm, planFilter, statusFilter, kindFilter]);
+
+  const stats = useMemo(() => {
+    const vessels = rows.filter((row) => row.vesselId).length;
+    const paid = rows.filter((row) =>
+      ['vessel_standard', 'vessel_plus', 'vessel_lite', 'vessel_basic', 'vessel_pro', 'vessel_fleet'].includes(
+        row.subscriptionTier,
+      ),
+    ).length;
+    const unmanaged = rows.filter((row) => row.vesselId && !row.managerId).length;
+    const cancelling = rows.filter((row) => row.cancelAtPeriodEnd).length;
+    return { vessels, paid, unmanaged, cancelling };
+  }, [rows]);
+
+  const selected = rows.find((row) => row.key === selectedKey) ?? null;
+
+  const toManageAccount = (row: VesselAccountRow): AdminManageAccount | null => {
+    if (!row.managerId) return null;
+    return {
+      id: row.managerId,
+      name: row.managerName,
+      email: row.managerEmail,
+      role: 'vessel',
+      subscriptionTier: row.subscriptionTier,
+      subscriptionStatus: row.subscriptionStatus,
+      stripeSubscriptionId: row.stripeSubscriptionId,
+    };
+  };
+
+  const openManual = (row: VesselAccountRow) => {
+    const account = toManageAccount(row);
+    if (!account) return;
+    setManualRole('vessel');
+    setManualTier(defaultTierForAdminRole('vessel', row.subscriptionTier));
+    setManualStatus(normalizeAdminStatus(row.subscriptionStatus));
+    setManualAccount(account);
+  };
+
+  const applyStripePlan = async (priceId: string) => {
+    if (!stripeAccount) return;
+    setSavingUserId(stripeAccount.id);
+    try {
+      const res = await authFetch('/api/admin/users/crew-subscription', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: stripeAccount.id,
+          action: 'stripe_plan',
+          priceId,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({
+          variant: 'destructive',
+          title: 'Plan change failed',
+          description: typeof json.error === 'string' ? json.error : res.statusText,
+        });
+        return;
+      }
+      toast({
+        title:
+          json.mode === 'upgrade_applied'
+            ? 'Upgrade applied'
+            : json.mode === 'downgrade_scheduled'
+              ? 'Downgrade scheduled'
+              : 'Plan updated',
+        description:
+          json.mode === 'downgrade_scheduled'
+            ? 'The new plan starts on the next billing date.'
+            : json.message || 'Subscription updated.',
+      });
+      setStripeAccount(null);
+      await loadAccounts();
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Request failed',
+        description: error instanceof Error ? error.message : 'Unknown error',
+      });
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const applyManual = async () => {
+    if (!manualAccount) return;
+    setSavingUserId(manualAccount.id);
+    try {
+      const res = await authFetch('/api/admin/users/crew-subscription', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: manualAccount.id,
+          action: 'manual',
+          role: manualRole,
+          subscriptionTier: manualTier,
+          subscriptionStatus: manualStatus,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({
+          variant: 'destructive',
+          title: 'Update failed',
+          description: typeof json.error === 'string' ? json.error : res.statusText,
+        });
+        return;
+      }
+      toast({
+        title: 'Saved',
+        description: json.warning || 'Account type, plan and status updated.',
+      });
+      setManualAccount(null);
+      await loadAccounts();
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Request failed',
+        description: error instanceof Error ? error.message : 'Unknown error',
+      });
+    } finally {
+      setSavingUserId(null);
+    }
+  };
 
   const unlinkManager = async () => {
-    if (!unlinkTarget) return;
+    if (!unlinkTarget?.vesselId) return;
     setIsUnlinking(true);
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const res = await fetch('/api/admin/vessels/unlink-manager', {
+      const res = await authFetch('/api/admin/vessels/unlink-manager', {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(session?.access_token
-            ? { Authorization: `Bearer ${session.access_token}` }
-            : {}),
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          vesselId: unlinkTarget.vessel.id,
-          managerUserId:
-            unlinkTarget.vesselManager.id ||
-            unlinkTarget.vessel.vesselManagerId ||
-            undefined,
+          vesselId: unlinkTarget.vesselId,
+          managerUserId: unlinkTarget.managerId || undefined,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -347,397 +501,502 @@ export default function VesselSubscriptionsPage() {
       }
       toast({
         title: 'Manager removed',
-        description: `${unlinkTarget.vessel.name} is unmanaged. The vessel account’s start date, daily logs, and related session data for that vessel were cleared.`,
+        description: `${unlinkTarget.vesselName} is unmanaged.`,
       });
       setUnlinkTarget(null);
-      await fetchVesselSubscriptions();
-    } catch (e) {
-      console.error('[VESSEL SUBSCRIPTIONS] unlink', e);
+      await loadAccounts();
+    } catch (error) {
       toast({
         variant: 'destructive',
         title: 'Could not remove manager',
-        description: e instanceof Error ? e.message : 'Unexpected error',
+        description: error instanceof Error ? error.message : 'Unexpected error',
       });
     } finally {
       setIsUnlinking(false);
     }
   };
 
+  const previewPremiumToPlus = async () => {
+    setIsPreviewingMigration(true);
+    try {
+      const response = await authFetch('/api/admin/premium-to-plus');
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || 'Could not preview the Plus transfer');
+      setMigrationPreview({
+        candidates: Number(body.candidates || 0),
+        scheduled: Number(body.scheduled || 0),
+        converted: Number(body.converted || 0),
+        skipped: Number(body.skipped || 0),
+        failed: Number(body.failed || 0),
+      });
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Could not preview Plus transfer',
+        description: error instanceof Error ? error.message : 'Unexpected error',
+      });
+    } finally {
+      setIsPreviewingMigration(false);
+    }
+  };
+
+  const runPremiumToPlus = async () => {
+    setIsRunningMigration(true);
+    try {
+      const response = await authFetch('/api/admin/premium-to-plus', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: true }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || 'Could not schedule the Plus transfer');
+      setMigrationPreview({
+        candidates: Number(body.candidates || 0),
+        scheduled: Number(body.scheduled || 0),
+        converted: Number(body.converted || 0),
+        skipped: Number(body.skipped || 0),
+        failed: Number(body.failed || 0),
+      });
+      setConfirmMigration(false);
+      toast({
+        title: 'Plus transfer scheduled',
+        description: `${body.scheduled || 0} paid plans will change at renewal. ${body.converted || 0} complimentary plans were moved now.`,
+      });
+      await loadAccounts();
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Could not schedule Plus transfer',
+        description: error instanceof Error ? error.message : 'Unexpected error',
+      });
+    } finally {
+      setIsRunningMigration(false);
+    }
+  };
+
   if (isLoadingProfile) {
     return (
       <div className="flex flex-col gap-6">
-        <div className="space-y-2">
-          <h1 className="text-3xl font-bold tracking-tight">Vessel Subscriptions</h1>
-          <p className="text-muted-foreground">
-            View all vessels and their subscription status, billing dates, and restrictions.
-          </p>
-        </div>
-        <div className="flex items-center justify-center min-h-[400px]">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        </div>
+        <Skeleton className="h-9 w-64" />
+        <Skeleton className="h-48 w-full" />
       </div>
     );
   }
 
-  if (!isAdmin) {
-    return (
-      <div className="flex flex-col gap-6">
-        <div className="space-y-2">
-          <h1 className="text-3xl font-bold tracking-tight">Vessel Subscriptions</h1>
-          <p className="text-muted-foreground">
-            View all vessels and their subscription status, billing dates, and restrictions.
-          </p>
-        </div>
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-muted-foreground">You don't have permission to view this page.</p>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
+  if (!isAdmin) return null;
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="space-y-2">
-        <h1 className="text-3xl font-bold tracking-tight">Vessel Subscriptions</h1>
-        <p className="text-muted-foreground">
-          View all vessels and their subscription status, billing dates, and restrictions.
-          Expand a row to remove a managing account if the wrong vessel account was linked.
+      <DashboardHeader
+        icon={Ship}
+        breadcrumb="Vessel accounts"
+        title="Vessel accounts"
+        description="See every vessel and manager, check the plan and next payment, change billing, and review seats from one page."
+      />
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          { label: 'Vessels', value: stats.vessels },
+          { label: 'Paid plans', value: stats.paid },
+          { label: 'Unmanaged', value: stats.unmanaged },
+          { label: 'Cancelling', value: stats.cancelling },
+        ].map((item) => (
+          <div key={item.label} className="rounded-md border border-border bg-muted/30 px-4 py-3">
+            <p className="text-xs text-muted-foreground">{item.label}</p>
+            <p className="mt-1 font-mono text-2xl tabular-nums">{item.value}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="rounded-md border border-border bg-muted/20 px-4 py-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="max-w-2xl">
+            <p className="text-sm font-medium">Vessel Premium to SeaJourney Plus</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Preview active Vessel Premium accounts, then schedule SeaJourney Plus for the next
+              renewal and email each manager that the subscription will change next month.
+            </p>
+            {migrationPreview ? (
+              <p className="mt-2 text-sm">
+                {migrationPreview.candidates} Premium accounts found. {migrationPreview.scheduled}{' '}
+                paid plans can move at renewal, {migrationPreview.converted} complimentary plans can
+                move now, {migrationPreview.skipped} skipped, {migrationPreview.failed} failed.
+              </p>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void previewPremiumToPlus()}
+              disabled={isPreviewingMigration || isRunningMigration}
+            >
+              {isPreviewingMigration ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              Preview transfer
+            </Button>
+            <Button
+              type="button"
+              onClick={() => setConfirmMigration(true)}
+              disabled={
+                isRunningMigration ||
+                !migrationPreview ||
+                migrationPreview.scheduled + migrationPreview.converted === 0
+              }
+            >
+              Schedule and email
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+        <div className="relative w-full lg:max-w-sm">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={searchTerm}
+            onChange={(event) => setSearchTerm(event.target.value)}
+            placeholder="Search vessel, manager, email…"
+            className="h-8 pl-8 text-xs"
+          />
+        </div>
+        <Select value={planFilter} onValueChange={setPlanFilter}>
+          <SelectTrigger className="h-8 w-full text-xs lg:w-[200px]">
+            <SelectValue placeholder="Plan" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All plans</SelectItem>
+            {MANUAL_VESSEL_TIERS.map((tier) => (
+              <SelectItem key={tier.value} value={tier.value}>
+                {tier.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <SelectTrigger className="h-8 w-full text-xs lg:w-[150px]">
+            <SelectValue placeholder="Status" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All statuses</SelectItem>
+            <SelectItem value="active">Active</SelectItem>
+            <SelectItem value="inactive">Inactive</SelectItem>
+            <SelectItem value="past-due">Past due</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={kindFilter} onValueChange={setKindFilter}>
+          <SelectTrigger className="h-8 w-full text-xs lg:w-[180px]">
+            <SelectValue placeholder="Show" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All rows</SelectItem>
+            <SelectItem value="vessels">Vessels only</SelectItem>
+            <SelectItem value="unmanaged">Unmanaged vessels</SelectItem>
+            <SelectItem value="unlinked">Managers without a vessel</SelectItem>
+          </SelectContent>
+        </Select>
+        <p className="text-xs text-muted-foreground lg:ml-auto">
+          {filteredRows.length} of {rows.length} shown
         </p>
       </div>
 
-      {isLoading ? (
-        <Card>
-          <CardContent className="pt-6">
-            <div className="space-y-4">
-              {[1, 2, 3].map(i => (
-                <Skeleton key={i} className="h-16 w-full" />
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      ) : (
-        <Card>
-          <CardHeader>
-            <CardTitle>Vessel Subscriptions</CardTitle>
-            <CardDescription>
-              {vesselSubscriptions.length} vessel{vesselSubscriptions.length !== 1 ? 's' : ''} found
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-[50px]"></TableHead>
-                  <TableHead>Vessel Name</TableHead>
-                  <TableHead>Manager</TableHead>
-                  <TableHead>Subscription Tier</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Next Billing Date</TableHead>
-                  <TableHead>Total Tracking</TableHead>
-                  <TableHead>Counts Toward Limit</TableHead>
+      <div className="overflow-hidden rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Vessel</TableHead>
+              <TableHead>Manager</TableHead>
+              <TableHead>Plan</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Next payment</TableHead>
+              <TableHead className="hidden md:table-cell">Seats at renewal</TableHead>
+              <TableHead className="w-10" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? (
+              <TableRow>
+                <TableCell colSpan={7} className="h-32 text-center text-sm text-muted-foreground">
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Loading vessel accounts…
+                  </span>
+                </TableCell>
+              </TableRow>
+            ) : filteredRows.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={7} className="h-32 text-center text-sm text-muted-foreground">
+                  No vessel accounts match these filters.
+                </TableCell>
+              </TableRow>
+            ) : (
+              filteredRows.map((row) => (
+                <TableRow
+                  key={row.key}
+                  className="cursor-pointer"
+                  onClick={() => setSelectedKey(row.key)}
+                >
+                  <TableCell>
+                    <div className="text-sm font-medium">{row.vesselName}</div>
+                    {row.vesselId ? (
+                      <div className="text-xs text-muted-foreground">
+                        {row.isOfficial ? 'Official' : 'Unofficial'}
+                      </div>
+                    ) : (
+                      <div className="text-xs text-amber-700">Manager without a vessel</div>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <div className="text-sm">{row.managerName}</div>
+                    <div className="truncate text-xs text-muted-foreground">{row.managerEmail}</div>
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    {formatSubscriptionTierLabel(row.subscriptionTier)}
+                  </TableCell>
+                  <TableCell className={cn('text-sm capitalize', statusClass(row.subscriptionStatus))}>
+                    {row.subscriptionStatus}
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    <div>{formatAdminBillingDate(row.currentPeriodEnd)}</div>
+                    {row.cancelAtPeriodEnd ? (
+                      <div className="text-xs text-amber-700">Cancels at period end</div>
+                    ) : null}
+                    {row.pendingSubscriptionTier && row.pendingChangeEffectiveAt ? (
+                      <div className="text-xs text-muted-foreground">
+                        → {formatSubscriptionTierLabel(row.pendingSubscriptionTier)} on{' '}
+                        {formatAdminBillingDate(row.pendingChangeEffectiveAt)}
+                      </div>
+                    ) : null}
+                  </TableCell>
+                  <TableCell className="hidden text-sm md:table-cell">
+                    {row.billableSeats}
+                    {row.grandfatheredSeats > 0 ? ` · ${row.grandfatheredSeats} included until renewal` : ''}
+                  </TableCell>
+                  <TableCell onClick={(event) => event.stopPropagation()}>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8"
+                          disabled={savingUserId === row.managerId}
+                          aria-label="Manage vessel account"
+                        >
+                          {savingUserId === row.managerId ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <MoreHorizontal className="h-4 w-4" />
+                          )}
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onClick={() => setSelectedKey(row.key)}>
+                          View details
+                        </DropdownMenuItem>
+                        {row.managerId ? (
+                          <DropdownMenuItem asChild>
+                            <Link href={`/dashboard/users/${row.managerId}`}>Open manager profile</Link>
+                          </DropdownMenuItem>
+                        ) : null}
+                        {row.managerId ? (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              disabled={!row.stripeSubscriptionId}
+                              onClick={() => {
+                                const account = toManageAccount(row);
+                                if (account) setStripeAccount(account);
+                              }}
+                            >
+                              Change Stripe plan
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => openManual(row)}>
+                              Set plan manually
+                            </DropdownMenuItem>
+                          </>
+                        ) : null}
+                        {row.vesselId && row.managerId ? (
+                          <DropdownMenuItem
+                            className="text-destructive"
+                            onClick={() => setUnlinkTarget(row)}
+                          >
+                            Remove managing account
+                          </DropdownMenuItem>
+                        ) : null}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {vesselSubscriptions.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={8} className="text-center text-muted-foreground py-8">
-                      No vessels found
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  vesselSubscriptions.map((data) => {
-                    const isExpanded = expandedRows.has(data.vessel.id);
-                    const isActive = data.vesselManager.subscriptionStatus.toLowerCase() === 'active';
-                    const isCancelled = data.vesselManager.cancelAtPeriodEnd === true;
-                    const tierName = formatSubscriptionTierLabel(data.vesselManager.subscriptionTier);
-                    const billingDate = formatBillingDate(data.vesselManager.currentPeriodEnd);
-                    const crewLimit = data.restrictions.crewLimit;
-                    const isAtLimit = crewLimit !== null && data.crewCountTowardLimit >= crewLimit;
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </div>
 
-                    return (
-                      <React.Fragment key={data.vessel.id}>
-                        <TableRow className="cursor-pointer hover:bg-muted/50" onClick={() => toggleRow(data.vessel.id)}>
-                          <TableCell>
-                            <Button variant="ghost" size="icon" className="h-6 w-6">
-                              {isExpanded ? (
-                                <ChevronDown className="h-4 w-4" />
-                              ) : (
-                                <ChevronRight className="h-4 w-4" />
-                              )}
-                            </Button>
-                          </TableCell>
-                          <TableCell className="font-medium">
-                            <div className="flex items-center gap-2">
-                              <Ship className="h-4 w-4 text-muted-foreground" />
-                              {data.vessel.name}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            {data.vesselManager.firstName || data.vesselManager.lastName
-                              ? `${data.vesselManager.firstName || ''} ${data.vesselManager.lastName || ''}`.trim()
-                              : data.vesselManager.email}
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={isActive ? 'default' : 'secondary'}>
-                              {tierName}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>
-                            {isActive ? (
-                              <Badge variant="default" className="bg-green-500">
-                                <CheckCircle2 className="h-3 w-3 mr-1" />
-                                Active
-                              </Badge>
-                            ) : (
-                              <Badge variant="secondary">
-                                <XCircle className="h-3 w-3 mr-1" />
-                                Inactive
-                              </Badge>
-                            )}
-                            {isCancelled && (
-                              <Badge variant="destructive" className="ml-2">
-                                <AlertTriangle className="h-3 w-3 mr-1" />
-                                Cancelling
-                              </Badge>
-                            )}
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-2">
-                              <Calendar className="h-4 w-4 text-muted-foreground" />
-                              {billingDate}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-2">
-                              <Users className="h-4 w-4 text-muted-foreground" />
-                              {data.totalCrewCount}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-2">
-                              <Users className="h-4 w-4 text-muted-foreground" />
-                              <span className={isAtLimit ? 'text-destructive font-medium' : ''}>
-                                {data.crewCountTowardLimit}
-                                {crewLimit !== null && ` / ${crewLimit}`}
-                              </span>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                        {isExpanded && (
-                          <TableRow>
-                            <TableCell colSpan={8} className="bg-muted/20 p-0">
-                              <div className="p-6 space-y-6">
-                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                                  <Card className="border shadow-sm">
-                                    <CardHeader className="pb-3">
-                                      <CardTitle className="text-base font-semibold flex items-center gap-2">
-                                        <CreditCard className="h-4 w-4 text-muted-foreground" />
-                                        Subscription Details
-                                      </CardTitle>
-                                    </CardHeader>
-                                    <CardContent className="space-y-3">
-                                      <div>
-                                        <p className="text-xs font-medium text-muted-foreground mb-1">Tier</p>
-                                        <p className="text-sm font-medium">{tierName}</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-xs font-medium text-muted-foreground mb-1">Status</p>
-                                        <div className="flex items-center gap-2">
-                                          {isActive ? (
-                                            <Badge variant="default" className="bg-green-500">
-                                              <CheckCircle2 className="h-3 w-3 mr-1" />
-                                              Active
-                                            </Badge>
-                                          ) : (
-                                            <Badge variant="secondary">
-                                              <XCircle className="h-3 w-3 mr-1" />
-                                              Inactive
-                                            </Badge>
-                                          )}
-                                          {isCancelled && (
-                                            <Badge variant="destructive" className="text-xs">
-                                              Cancelling
-                                            </Badge>
-                                          )}
-                                        </div>
-                                      </div>
-                                      {data.vesselManager.stripeSubscriptionId && (
-                                        <div>
-                                          <p className="text-xs font-medium text-muted-foreground mb-1">Subscription ID</p>
-                                          <p className="text-xs text-muted-foreground font-mono break-all">
-                                            {data.vesselManager.stripeSubscriptionId}
-                                          </p>
-                                        </div>
-                                      )}
-                                    </CardContent>
-                                  </Card>
+      <Sheet open={!!selected} onOpenChange={(open) => !open && setSelectedKey(null)}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+          {selected ? (
+            <>
+              <SheetHeader>
+                <SheetTitle>{selected.vesselName}</SheetTitle>
+                <SheetDescription>
+                  {selected.managerName} · {selected.managerEmail}
+                </SheetDescription>
+              </SheetHeader>
+              <div className="mt-6 space-y-5">
+                <dl className="grid grid-cols-2 gap-3 text-sm">
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Plan</dt>
+                    <dd>{formatSubscriptionTierLabel(selected.subscriptionTier)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Status</dt>
+                    <dd className={cn('capitalize', statusClass(selected.subscriptionStatus))}>
+                      {selected.subscriptionStatus}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Next payment</dt>
+                    <dd>{formatAdminBillingDate(selected.currentPeriodEnd)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Assigned crew</dt>
+                    <dd>{selected.totalCrewCount}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Billable seats at renewal</dt>
+                    <dd>{selected.billableSeats}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Included until renewal</dt>
+                    <dd>{selected.grandfatheredSeats}</dd>
+                  </div>
+                </dl>
+                {selected.cancelAtPeriodEnd ? (
+                  <p className="text-sm text-amber-700">This plan cancels at the end of the period.</p>
+                ) : null}
+                {selected.pendingSubscriptionTier && selected.pendingChangeEffectiveAt ? (
+                  <p className="text-sm text-muted-foreground">
+                    Scheduled change to {formatSubscriptionTierLabel(selected.pendingSubscriptionTier)} on{' '}
+                    {formatAdminBillingDate(selected.pendingChangeEffectiveAt)}.
+                  </p>
+                ) : null}
+                <div className="space-y-1 text-xs text-muted-foreground">
+                  <p>Customer: {selected.stripeCustomerId || '—'}</p>
+                  <p>Subscription: {selected.stripeSubscriptionId || '—'}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {selected.managerId ? (
+                    <>
+                      <Button
+                        size="sm"
+                        disabled={!selected.stripeSubscriptionId}
+                        onClick={() => {
+                          const account = toManageAccount(selected);
+                          if (account) setStripeAccount(account);
+                        }}
+                      >
+                        <CreditCard className="mr-1.5 h-3.5 w-3.5" />
+                        Change Stripe plan
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => openManual(selected)}>
+                        Set plan manually
+                      </Button>
+                      <Button size="sm" variant="outline" asChild>
+                        <Link href={`/dashboard/users/${selected.managerId}`}>
+                          Open manager profile
+                          <ArrowUpRight className="ml-1.5 h-3.5 w-3.5" />
+                        </Link>
+                      </Button>
+                    </>
+                  ) : null}
+                  {selected.vesselId && selected.managerId ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-destructive"
+                      onClick={() => setUnlinkTarget(selected)}
+                    >
+                      <Unlink className="mr-1.5 h-3.5 w-3.5" />
+                      Remove manager
+                    </Button>
+                  ) : null}
+                </div>
+                {selected.vesselId ? <AdminVesselSeatPanel vesselId={selected.vesselId} /> : null}
+              </div>
+            </>
+          ) : null}
+        </SheetContent>
+      </Sheet>
 
-                                  <Card className="border shadow-sm">
-                                    <CardHeader className="pb-3">
-                                      <CardTitle className="text-base font-semibold flex items-center gap-2">
-                                        <Calendar className="h-4 w-4 text-muted-foreground" />
-                                        Billing
-                                      </CardTitle>
-                                    </CardHeader>
-                                    <CardContent className="space-y-3">
-                                      <div>
-                                        <p className="text-xs font-medium text-muted-foreground mb-1">Next Billing Date</p>
-                                        <p className="text-sm font-medium">{billingDate}</p>
-                                      </div>
-                                      {data.vesselManager.stripeCustomerId && (
-                                        <div>
-                                          <p className="text-xs font-medium text-muted-foreground mb-1">Customer ID</p>
-                                          <p className="text-xs text-muted-foreground font-mono break-all">
-                                            {data.vesselManager.stripeCustomerId}
-                                          </p>
-                                        </div>
-                                      )}
-                                    </CardContent>
-                                  </Card>
+      <AdminStripePlanDialog
+        account={stripeAccount}
+        prices={prices}
+        pricesLoading={isPricesLoading}
+        saving={!!savingUserId}
+        onClose={() => setStripeAccount(null)}
+        onSelectPrice={(priceId) => void applyStripePlan(priceId)}
+      />
+      <AdminManualPlanDialog
+        account={manualAccount}
+        role={manualRole}
+        tier={manualTier}
+        status={manualStatus}
+        saving={!!savingUserId}
+        onRoleChange={(role) => {
+          setManualRole(role);
+          const options = role === 'vessel' ? MANUAL_VESSEL_TIERS : MANUAL_CREW_TIERS;
+          if (!options.some((item) => item.value === manualTier)) {
+            setManualTier(defaultTierForAdminRole(role, manualTier));
+          }
+        }}
+        onTierChange={setManualTier}
+        onStatusChange={setManualStatus}
+        onClose={() => setManualAccount(null)}
+        onSave={() => void applyManual()}
+      />
 
-                                  <Card className="border shadow-sm">
-                                    <CardHeader className="pb-3">
-                                      <CardTitle className="text-base font-semibold flex items-center gap-2">
-                                        <AlertTriangle className="h-4 w-4 text-muted-foreground" />
-                                        Restrictions
-                                      </CardTitle>
-                                    </CardHeader>
-                                    <CardContent className="space-y-3">
-                                      <div>
-                                        <p className="text-xs font-medium text-muted-foreground mb-1">Crew Limit</p>
-                                        <p className="text-sm font-medium">
-                                          {crewLimit === null ? 'Unlimited' : `${crewLimit} members`}
-                                        </p>
-                                      </div>
-                                      <div>
-                                        <p className="text-xs font-medium text-muted-foreground mb-1">Vessel Limit</p>
-                                        <p className="text-sm font-medium">
-                                          {data.restrictions.vesselLimit === null ? 'N/A' : `${data.restrictions.vesselLimit} vessels`}
-                                        </p>
-                                      </div>
-                                      <div>
-                                        <p className="text-xs font-medium text-muted-foreground mb-1">Document Generation</p>
-                                        {data.restrictions.canGenerateDocuments ? (
-                                          <Badge variant="default" className="bg-green-500">
-                                            <CheckCircle2 className="h-3 w-3 mr-1" />
-                                            Enabled
-                                          </Badge>
-                                        ) : (
-                                          <Badge variant="secondary">
-                                            <XCircle className="h-3 w-3 mr-1" />
-                                            Disabled
-                                          </Badge>
-                                        )}
-                                      </div>
-                                    </CardContent>
-                                  </Card>
-
-                                  <Card className="border shadow-sm">
-                                    <CardHeader className="pb-3">
-                                      <CardTitle className="text-base font-semibold flex items-center gap-2">
-                                        <Users className="h-4 w-4 text-muted-foreground" />
-                                        Usage
-                                      </CardTitle>
-                                    </CardHeader>
-                                    <CardContent className="space-y-3">
-                                      <div>
-                                        <p className="text-xs font-medium text-muted-foreground mb-1">Total Tracking</p>
-                                        <p className="text-sm font-medium">{data.totalCrewCount} members</p>
-                                      </div>
-                                      <div>
-                                        <p className="text-xs font-medium text-muted-foreground mb-1">Counts Toward Limit</p>
-                                        <p className={`text-sm font-medium ${isAtLimit ? 'text-destructive' : ''}`}>
-                                          {data.crewCountTowardLimit}
-                                          {crewLimit !== null && ` / ${crewLimit}`}
-                                        </p>
-                                      </div>
-                                      {crewLimit !== null && (
-                                        <div>
-                                          <p className="text-xs font-medium text-muted-foreground mb-1">Usage</p>
-                                          <div className="space-y-1">
-                                            <p className={`text-sm font-medium ${isAtLimit ? 'text-destructive' : ''}`}>
-                                              {Math.round((data.crewCountTowardLimit / crewLimit) * 100)}%
-                                            </p>
-                                            {isAtLimit && (
-                                              <Badge variant="destructive" className="text-xs">
-                                                At Limit
-                                              </Badge>
-                                            )}
-                                          </div>
-                                        </div>
-                                      )}
-                                      <div>
-                                        <p className="text-xs font-medium text-muted-foreground mb-1">Vessel Official</p>
-                                        <Badge variant={data.vessel.isOfficial ? 'default' : 'secondary'} className="text-xs">
-                                          {data.vessel.isOfficial ? 'Yes' : 'No'}
-                                        </Badge>
-                                      </div>
-                                    </CardContent>
-                                  </Card>
-                                </div>
-
-                                <Card className="border shadow-sm">
-                                  <CardHeader className="pb-3">
-                                    <CardTitle className="text-base font-semibold flex items-center gap-2">
-                                      <User className="h-4 w-4 text-muted-foreground" />
-                                      Manager Details
-                                    </CardTitle>
-                                  </CardHeader>
-                                  <CardContent>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                      <div>
-                                        <p className="text-xs font-medium text-muted-foreground mb-1">Email</p>
-                                        <p className="text-sm font-medium">{data.vesselManager.email}</p>
-                                      </div>
-                                      {(data.vesselManager.firstName || data.vesselManager.lastName) && (
-                                        <div>
-                                          <p className="text-xs font-medium text-muted-foreground mb-1">Name</p>
-                                          <p className="text-sm font-medium">
-                                            {`${data.vesselManager.firstName || ''} ${data.vesselManager.lastName || ''}`.trim()}
-                                          </p>
-                                        </div>
-                                      )}
-                                    </div>
-                                    {(data.vesselManager.id || data.vessel.vesselManagerId) ? (
-                                      <div className="mt-4 pt-4 border-t">
-                                        <Button
-                                          type="button"
-                                          variant="outline"
-                                          size="sm"
-                                          className="gap-2 text-destructive border-destructive/30 hover:bg-destructive/10"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setUnlinkTarget(data);
-                                          }}
-                                        >
-                                          <Unlink className="h-4 w-4" />
-                                          Remove managing account
-                                        </Button>
-                                        <p className="mt-2 text-xs text-muted-foreground max-w-md">
-                                          Unlinks this vessel from the manager and resets that
-                                          account&apos;s session: clears start date, active vessel,
-                                          and that account&apos;s daily logs / passages for this
-                                          vessel. Crew data for other users is kept.
-                                        </p>
-                                      </div>
-                                    ) : null}
-                                  </CardContent>
-                                </Card>
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        )}
-                      </React.Fragment>
-                    );
-                  })
-                )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
+      <AlertDialog
+        open={confirmMigration}
+        onOpenChange={(open) => {
+          if (!open && !isRunningMigration) setConfirmMigration(false);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Schedule SeaJourney Plus and email managers?</AlertDialogTitle>
+            <AlertDialogDescription className="space-y-2">
+              <span className="block">
+                Paid Vessel Premium subscriptions stay on the current price until the next renewal.
+                From that date they move to SeaJourney Plus, including crew seat prices.
+              </span>
+              <span className="block">
+                Each manager is emailed that the subscription will change on their renewal date.
+                Complimentary Premium accounts with no Stripe subscription move to Plus now.
+              </span>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isRunningMigration}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isRunningMigration}
+              onClick={(event) => {
+                event.preventDefault();
+                void runPremiumToPlus();
+              }}
+            >
+              {isRunningMigration ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Scheduling…
+                </>
+              ) : (
+                'Schedule and email'
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog
         open={!!unlinkTarget}
@@ -750,16 +1009,13 @@ export default function VesselSubscriptionsPage() {
             <AlertDialogTitle>Remove managing account?</AlertDialogTitle>
             <AlertDialogDescription className="space-y-2">
               <span className="block">
-                This will unlink{' '}
-                <strong>
-                  {unlinkTarget?.vesselManager.email || 'the vessel account'}
-                </strong>{' '}
-                from <strong>{unlinkTarget?.vessel.name}</strong>.
+                This unlinks <strong>{unlinkTarget?.managerEmail}</strong> from{' '}
+                <strong>{unlinkTarget?.vesselName}</strong>.
               </span>
               <span className="block">
-                The vessel becomes unmanaged. That vessel account&apos;s start date and active
-                vessel are cleared, and its daily logs / passages / map data / assignments for
-                this vessel are permanently removed. Other crew members&apos; data is not deleted.
+                The vessel becomes unmanaged. That vessel account’s start date and active vessel
+                are cleared, and its daily logs, passages, map data and assignments for this vessel
+                are removed. Other crew data stays.
               </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -768,14 +1024,14 @@ export default function VesselSubscriptionsPage() {
             <AlertDialogAction
               disabled={isUnlinking}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={(e) => {
-                e.preventDefault();
+              onClick={(event) => {
+                event.preventDefault();
                 void unlinkManager();
               }}
             >
               {isUnlinking ? (
                 <>
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   Removing…
                 </>
               ) : (

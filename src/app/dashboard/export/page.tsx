@@ -29,6 +29,7 @@ import { useUser, useSupabase } from '@/supabase';
 import { useCollection, useDoc } from '@/supabase/database';
 import { getVesselAssignments } from '@/supabase/database/queries';
 import { useCrewVesselFeatureBoost } from '@/contexts/crew-vessel-feature-boost-context';
+import { hasCrewPremiumPlusFeatures } from '@/supabase/database/subscription-helpers';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import type { Vessel, UserProfile, VesselAssignment } from '@/lib/types';
 import Link from 'next/link';
@@ -456,6 +457,16 @@ export default function ExportPage() {
             return;
         }
 
+        const paidExport = hasCrewPremiumPlusFeatures(userProfile, vesselBoost) || isVesselManager;
+        if (!paidExport && data.exportFormat !== 'pdf') {
+            toast({
+              title: 'PDF export only',
+              description: 'Multi-format exports are included on Crew Paid. Crew Free includes basic PDF export.',
+              variant: 'destructive',
+            });
+            return;
+        }
+
         if (isVesselManager && !currentVessel) {
             toast({
                 title: 'No vessel linked',
@@ -502,6 +513,7 @@ export default function ExportPage() {
                 data.filterType,
                 data.vesselId,
                 data.dateRange as { from: Date; to: Date } | undefined,
+                { exportFormat: data.exportFormat },
               );
             }
 

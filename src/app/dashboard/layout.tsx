@@ -5,7 +5,11 @@ import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
 import { useUser, useSupabase } from '@/supabase';
 import { useDoc } from '@/supabase/database';
-import { hasPaidDashboardAccess as checkDashboardAccess, isVesselLinkedAccount } from '@/supabase/database/subscription-helpers';
+import {
+  hasDashboardAccess as checkDashboardAccess,
+  isCrewFreeAccount,
+  isVesselLinkedAccount,
+} from '@/supabase/database/subscription-helpers';
 import { isVesselLinkedHrefAllowed } from '@/lib/vessel-linked-features';
 import { isCrewRestrictedDashboardHrefAllowed } from '@/lib/feature-flags/crew-restricted-nav';
 import { CrewVesselFeatureBoostProvider, useCrewVesselFeatureBoost } from '@/contexts/crew-vessel-feature-boost-context';
@@ -64,20 +68,31 @@ function DashboardContent({ children }: { children: React.ReactNode }) {
     isLoading: isProfileLoading,
   } = useDoc<UserProfile>('users', user?.id);
 
-  const { boost: vesselBoost, managerTier } = useCrewVesselFeatureBoost();
+  const {
+    boost: vesselBoost,
+    managerTier,
+    assignedVesselId,
+    isLoading: isBoostLoading,
+  } = useCrewVesselFeatureBoost();
   const vesselContext = useMemo(
-    () => ({ boost: vesselBoost, managerTier }),
-    [vesselBoost, managerTier],
+    () => ({ boost: vesselBoost, managerTier, assignedVesselId }),
+    [vesselBoost, managerTier, assignedVesselId],
   );
 
-  // Paid (or vessel-managed) entitlement — free / inactive accounts stay on /offers
-  const hasActiveSubscription = checkDashboardAccess(userProfile);
+  // Paid crew, vessel-managed crew, or free crew covered by a vessel plan.
+  // Unattached Crew Free stays on the mobile app and is sent to /offers.
+  const hasActiveSubscription = checkDashboardAccess(userProfile, {
+    managerTier,
+    assignedVesselId,
+  });
 
   // Only block the shell on the *first* auth/profile load. Background refetches
   // must not unmount SidebarProvider / page children (that feels like a full
   // dashboard reload on every navigation or tab focus).
   const isInitialBoot =
-    isUserLoading || (!!user && !userProfile && isProfileLoading);
+    isUserLoading ||
+    (!!user && !userProfile && isProfileLoading) ||
+    (!!userProfile && isCrewFreeAccount(userProfile) && isBoostLoading);
 
   useEffect(() => {
     if (!user || !userProfile || expiredCompRef.current) return;

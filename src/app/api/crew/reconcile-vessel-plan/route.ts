@@ -45,10 +45,9 @@ export async function POST(req: NextRequest) {
     const { data: assignments } = await supabaseAdmin
       .from('vessel_assignments')
       .select('vessel_id')
-      .eq('user_id', targetUserId)
-      .is('end_date', null);
+      .eq('user_id', targetUserId);
 
-    const vesselIds = (assignments || []).map((a) => a.vessel_id as string);
+    const vesselIds = [...new Set((assignments || []).map((a) => a.vessel_id as string))];
     if (caller.active_vessel_id && vesselIds.includes(caller.active_vessel_id)) {
       canManage = true;
     } else if (vesselIds.length) {
@@ -58,6 +57,28 @@ export async function POST(req: NextRequest) {
         .eq('vessel_manager_id', user.id)
         .in('id', vesselIds);
       canManage = (managed || []).length > 0;
+    }
+
+    if (!canManage) {
+      const { data: paused } = await supabaseAdmin
+        .from('users')
+        .select('personal_plan_paused_for_vessel_id')
+        .eq('id', targetUserId)
+        .maybeSingle();
+      const pausedVesselId = paused?.personal_plan_paused_for_vessel_id as string | null;
+      if (pausedVesselId) {
+        if (caller.active_vessel_id === pausedVesselId) {
+          canManage = true;
+        } else {
+          const { data: managedPaused } = await supabaseAdmin
+            .from('vessels')
+            .select('id')
+            .eq('id', pausedVesselId)
+            .eq('vessel_manager_id', user.id)
+            .maybeSingle();
+          canManage = !!managedPaused;
+        }
+      }
     }
   }
 

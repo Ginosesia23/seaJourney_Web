@@ -1,10 +1,10 @@
 import {
   canonicalizeVesselTier,
   hasActiveSubscription,
-  VESSEL_PREMIUM_PLUS_TIERS,
+  VESSEL_PLAN_TIERS,
 } from '@/supabase/database/subscription-helpers';
 
-/** Vessel Premium, Professional, and Fleet may enable live AIS tracking. */
+/** SeaJourney Standard and Plus (and legacy vessel plans) may enable live AIS tracking. */
 export function hasVesselAisTrackingTier(userProfile: unknown): boolean {
   if (!userProfile) return false;
 
@@ -17,5 +17,5 @@ export function hasVesselAisTrackingTier(userProfile: unknown): boolean {
     (p.subscription_tier || p.subscriptionTier || 'free').toString(),
   );
 
-  return VESSEL_PREMIUM_PLUS_TIERS.has(tier) && hasActiveSubscription(p);
+  return VESSEL_PLAN_TIERS.has(tier) && hasActiveSubscription(p);
 }

@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { track } from '@/lib/analytics';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -43,6 +44,10 @@ export default function ForgotPasswordPage() {
     defaultValues: { email: '' },
   });
 
+  useEffect(() => {
+    track('auth_mode_changed', { mode: 'password_reset' });
+  }, []);
+
   const handleResetPassword = async (data: ForgotPasswordFormValues) => {
     setIsLoading(true);
     try {
@@ -61,6 +66,7 @@ export default function ForgotPasswordPage() {
         return;
       }
 
+      track('password_reset_requested');
       setSentTo(data.email);
       setIsEmailSent(true);
       toast({

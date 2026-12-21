@@ -25,12 +25,13 @@ import { Badge } from '@/components/ui/badge';
 import type { Vessel, StateLog, UserProfile, SeaServiceRecord, DailyStatus, VesselAssignment } from '@/lib/types';
 import { useCalendarColorStyle } from '@/components/calendar-color-style-provider';
 import { calendarStateSolid, withCalendarStateColors } from '@/lib/calendar-state-colors';
-import { hasActiveSubscription } from '@/supabase/database/subscription-helpers';
+import { crewVesselLimit, hasActiveSubscription } from '@/supabase/database/subscription-helpers';
 import { isCrewLimitedNavigationRestricted } from '@/lib/crew-vessel-feature-boost';
 import { useCrewVesselFeatureBoost } from '@/contexts/crew-vessel-feature-boost-context';
 import { vesselTypes, vesselTypeValues } from '@/lib/vessel-types';
 import { vesselsCatalogTableForRole } from '@/lib/vessels/public-identity';
 import { cn } from '@/lib/utils';
+import { track } from '@/lib/analytics';
 import { VesselSummaryCard, VesselSummarySkeleton } from '@/components/dashboard/vessel-summary-card';
 import { AdminVesselEditDialog } from '@/components/dashboard/admin-vessel-edit-dialog';
 import {
@@ -116,6 +117,15 @@ export default function VesselsPage() {
   const [expandedVesselId, setExpandedVesselId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [layout, setLayout] = useState<'card' | 'table'>('table');
+
+  useEffect(() => {
+    const term = searchTerm.trim();
+    if (!term) return;
+    const timer = window.setTimeout(() => {
+      track('vessel_searched', { query_length: term.length });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
   const [resumingVesselId, setResumingVesselId] = useState<string | null>(null);
   const [vesselToDelete, setVesselToDelete] = useState<{ id: string; name: string } | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -198,6 +208,7 @@ export default function VesselsPage() {
       setIsAddVesselDialogOpen(false);
       setVesselSearchTerm(''); // Clear search term
       setIsVesselSearchOpen(false); // Close search popover
+      track('vessel_added', { source: 'search' });
       toast({ title: 'Vessel Added', description: `${data.name} has been added and selected.` });
     } catch (error: any) {
       console.error('Error adding vessel:', error);
@@ -213,7 +224,7 @@ export default function VesselsPage() {
 
   // Fetch user profile to get activeVesselId / role (drives catalog table choice)
   const { data: userProfileRaw, isLoading: isLoadingProfile } = useDoc<UserProfile>('users', user?.id);
-  const { boost: vesselBoost } = useCrewVesselFeatureBoost();
+  const { boost: vesselBoost, managerTier, assignedVesselId } = useCrewVesselFeatureBoost();
   
   // Transform user profile to handle both snake_case (from DB) and camelCase (from types)
   const currentUserProfile = useMemo(() => {
@@ -251,10 +262,12 @@ export default function VesselsPage() {
   const isRestrictedTier = useMemo(() => {
     if (!currentUserProfile || !userProfileRaw) return false;
     const tier = ((currentUserProfile as any).subscription_tier || currentUserProfile.subscriptionTier || 'free').toString().toLowerCase();
-    if (!hasActiveSubscription(userProfileRaw)) return false;
-    if (tier === 'vessel_linked') return true;
-    return isCrewLimitedNavigationRestricted(currentUserProfile, vesselBoost);
-  }, [currentUserProfile, userProfileRaw, vesselBoost]);
+    if (tier === 'vessel_linked') return hasActiveSubscription(userProfileRaw);
+    return isCrewLimitedNavigationRestricted(currentUserProfile, vesselBoost, {
+      managerTier,
+      assignedVesselId,
+    });
+  }, [currentUserProfile, userProfileRaw, vesselBoost, managerTier, assignedVesselId]);
 
   // Redirect restricted-tier users away from vessels page
   useEffect(() => {
@@ -751,15 +764,12 @@ export default function VesselsPage() {
     return vesselStateLogs.size;
   }, [vesselStateLogs, isAdmin, allVessels]);
 
-  // Check vessel limit based on subscription tier
-  const hasUnlimitedVessels = useMemo(() => {
-    if (!currentUserProfile || !userProfileRaw) return false;
-    const tier = currentUserProfile.subscriptionTier?.toLowerCase() || 'free';
-    return (tier === 'premium' || tier === 'pro') && hasActiveSubscription(userProfileRaw);
-  }, [currentUserProfile, userProfileRaw]);
-
-  const vesselLimit = hasUnlimitedVessels ? Infinity : 3;
-  const canAddVessel = hasUnlimitedVessels || vesselCount < vesselLimit;
+  const vesselLimit = crewVesselLimit(userProfileRaw);
+  const assignedVesselCount = useMemo(
+    () => new Set(allVesselAssignments.map((assignment) => assignment.vesselId)).size,
+    [allVesselAssignments],
+  );
+  const canAddVessel = vesselLimit == null || assignedVesselCount < vesselLimit;
 
   // Check if user can resume a vessel (only if no active vessel)
   const canResumeVessel = !currentUserProfile?.activeVesselId;
@@ -964,6 +974,7 @@ export default function VesselsPage() {
       });
       setVesselAssignments(assignmentsMap);
       
+      track('vessel_updated', { field: 'assignment_start' });
       toast({
         title: 'Start Date Updated',
         description: `Your join date has been updated to ${format(newStartDate, 'PPP')}.`,
@@ -985,6 +996,14 @@ export default function VesselsPage() {
 
   const handleAddPastVessel = useCallback(async (data: PastVesselFormValues) => {
     if (!user?.id || !allVessels) return;
+    if (!canAddVessel) {
+      toast({
+        title: 'Vessel limit reached',
+        description: 'Crew Free includes up to 3 vessels. Upgrade to Crew Paid to add another vessel.',
+        variant: 'destructive',
+      });
+      return;
+    }
 
     setIsSavingPastVessel(true);
 
@@ -1045,6 +1064,7 @@ export default function VesselsPage() {
         position: null,
       });
       
+      track('vessel_added', { source: 'past_service' });
       toast({ 
         title: 'Past Vessel Added', 
         description: `Vessel assignment created from ${format(startDate, 'PPP')} to ${format(endDate, 'PPP')}. You can now manually add state logs for specific dates.` 
@@ -1084,7 +1104,7 @@ export default function VesselsPage() {
     } finally {
       setIsSavingPastVessel(false);
     }
-  }, [user?.id, allVessels, supabase, toast, pastVesselForm]);
+  }, [user?.id, allVessels, supabase, toast, pastVesselForm, canAddVessel]);
 
   // Handler to open captaincy request dialog
   const handleOpenCaptaincyDialog = useCallback((vesselId: string) => {
@@ -1261,6 +1281,12 @@ export default function VesselsPage() {
             <p className="text-muted-foreground">
               Manage your vessels, view history, and track your service time.
             </p>
+            {vesselLimit != null && (
+              <p className="text-xs text-muted-foreground">
+                Crew Free includes up to {vesselLimit} vessels.
+                {!canAddVessel ? ' Upgrade to Crew Paid to add another vessel.' : ''}
+              </p>
+            )}
                 </div>
           <div className="flex flex-wrap items-center gap-2">
             <Dialog open={isAddPastVesselDialogOpen} onOpenChange={(open) => {
@@ -1271,7 +1297,7 @@ export default function VesselsPage() {
               }
             }}>
               <DialogTrigger asChild>
-                <Button className="rounded-xl">
+                <Button className="rounded-xl" disabled={!canAddVessel}>
                   <PlusCircle className="mr-2 h-4 w-4" />
                   Add Vessel Service
                 </Button>
@@ -1294,7 +1320,10 @@ export default function VesselsPage() {
             <Button 
               variant={layout === 'table' ? 'secondary' : 'ghost'} 
               size="icon" 
-              onClick={() => setLayout('table')} 
+              onClick={() => {
+                if (layout !== 'table') track('vessels_tab_switched', { tab: 'table' });
+                setLayout('table');
+              }} 
               className="h-8 w-8 rounded-xl"
             >
               <List className="h-4 w-4"/>
@@ -1302,7 +1331,10 @@ export default function VesselsPage() {
             <Button 
               variant={layout === 'card' ? 'secondary' : 'ghost'} 
               size="icon" 
-              onClick={() => setLayout('card')} 
+              onClick={() => {
+                if (layout !== 'card') track('vessels_tab_switched', { tab: 'card' });
+                setLayout('card');
+              }} 
               className="h-8 w-8 rounded-xl"
             >
               <LayoutGrid className="h-4 w-4"/>

@@ -76,6 +76,52 @@ export async function hasApprovedVesselPlanCoverage(
   return row?.status === 'approved';
 }
 
+export async function crewHasOpenVesselAssignment(
+  crewUserId: string,
+  vesselId: string,
+): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from('vessel_assignments')
+    .select('id')
+    .eq('user_id', crewUserId)
+    .eq('vessel_id', vesselId)
+    .is('end_date', null)
+    .maybeSingle();
+  if (error) {
+    console.error('[plan-coverage] assignment lookup failed', error);
+    return false;
+  }
+  return !!data;
+}
+
+async function closeUnassignedCoverageRequest(
+  requestId: string,
+): Promise<void> {
+  const { error } = await supabaseAdmin
+    .from('vessel_plan_coverage_requests')
+    .update({
+      status: 'rejected',
+      notes: 'Closed because the crew member is no longer assigned to this vessel',
+      rejection_reason: 'unassigned',
+      reviewed_at: new Date().toISOString(),
+    })
+    .eq('id', requestId)
+    .in('status', ['pending', 'approved']);
+  if (error) {
+    console.error('[plan-coverage] Failed to close unassigned coverage request', error);
+  }
+}
+
+export async function closeCoverageIfCrewUnassigned(
+  crewUserId: string,
+  vesselId: string,
+): Promise<void> {
+  if (await crewHasOpenVesselAssignment(crewUserId, vesselId)) return;
+  const existing = await getCoverageRequest(crewUserId, vesselId);
+  if (!existing || existing.status === 'rejected') return;
+  await closeUnassignedCoverageRequest(existing.id);
+}
+
 function emailsMatch(
   a: string | null | undefined,
   b: string | null | undefined,
@@ -362,6 +408,17 @@ export async function decideVesselPlanCoverageRequest(args: {
     }
   }
 
+  if (args.action === 'approve') {
+    const assigned = await crewHasOpenVesselAssignment(row.crew_user_id, row.vessel_id);
+    if (!assigned) {
+      await closeUnassignedCoverageRequest(row.id);
+      return {
+        request: null,
+        error: 'Crew member is not currently assigned to this vessel',
+      };
+    }
+  }
+
   const now = new Date().toISOString();
   const { data: updated, error: updateError } = await supabaseAdmin
     .from('vessel_plan_coverage_requests')
@@ -443,7 +500,9 @@ export async function listPendingCoverageForVessel(
     console.error('[plan-coverage] list pending failed', error);
     return [];
   }
-  return omitSelfCoverageRequests((data || []) as VesselPlanCoverageRequest[]);
+  return omitUnassignedCoverageRequests(
+    await omitSelfCoverageRequests((data || []) as VesselPlanCoverageRequest[]),
+  );
 }
 
 /** Pending requests across every vessel this login manages (RLS-safe on client). */
@@ -487,7 +546,23 @@ export async function listPendingCoverageForManager(
     console.error('[plan-coverage] list pending for manager failed', error);
     return [];
   }
-  return omitSelfCoverageRequests((data || []) as VesselPlanCoverageRequest[]);
+  return omitUnassignedCoverageRequests(
+    await omitSelfCoverageRequests((data || []) as VesselPlanCoverageRequest[]),
+  );
+}
+
+async function omitUnassignedCoverageRequests(
+  rows: VesselPlanCoverageRequest[],
+): Promise<VesselPlanCoverageRequest[]> {
+  const kept: VesselPlanCoverageRequest[] = [];
+  for (const row of rows) {
+    if (await crewHasOpenVesselAssignment(row.crew_user_id, row.vessel_id)) {
+      kept.push(row);
+      continue;
+    }
+    await closeUnassignedCoverageRequest(row.id);
+  }
+  return kept;
 }
 
 async function omitSelfCoverageRequests(

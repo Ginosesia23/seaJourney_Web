@@ -6,7 +6,6 @@ import { cn } from '@/lib/utils';
 import { CartProvider } from '@/context/cart-context';
 import { ThemeProvider } from '@/context/theme-provider';
 import { SupabaseProvider } from '@/supabase';
-import { MainSiteThemeWrapper } from '@/components/main-site-theme-wrapper';
 import { PostHogProvider } from '@/components/providers/posthog-provider';
 
 export const metadata: Metadata = {
@@ -28,7 +27,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="light scroll-smooth" suppressHydrationWarning>
+    <html lang="en" className="scroll-smooth" suppressHydrationWarning>
       <head>
         {/**
          * Supabase recovery-link guard.
@@ -47,13 +46,16 @@ export default function RootLayout({
             __html: `(function(){try{var p=window.location.pathname;if(p==='/reset-password')return;var h=window.location.hash||'';var s=window.location.search||'';var isRecHash=h.indexOf('type=recovery')>-1&&h.indexOf('access_token=')>-1;var isRecQuery=s.indexOf('type=recovery')>-1&&(s.indexOf('token_hash=')>-1||s.indexOf('token=')>-1);if(isRecHash||isRecQuery){window.location.replace('/reset-password'+s+h);}}catch(e){}})();`,
           }}
         />
-        {/**
-         * Landing defaults to dark before React hydrates. Honour an explicit
-         * light choice from localStorage; otherwise force dark on `/`.
-         */}
+        {/* Migrate the former marketing preference before next-themes reads storage. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{if(window.location.pathname!=='/')return;var s=null;try{s=window.localStorage.getItem('wk-theme-mode');}catch(e){}var light=s==='light';var d=document.documentElement;if(light){d.classList.add('light');d.classList.remove('dark');}else{d.classList.add('dark');d.classList.remove('light');}}catch(e){}})();`,
+            __html: `try {
+              var savedMode = localStorage.getItem('wk-theme-mode');
+              if (savedMode === 'light' || savedMode === 'dark' || savedMode === 'auto') {
+                localStorage.setItem('theme', savedMode === 'auto' ? 'system' : savedMode);
+                localStorage.removeItem('wk-theme-mode');
+              }
+            } catch {}`,
           }}
         />
         <link rel="icon" href="/icon.png" type="image/png" sizes="any" />
@@ -68,19 +70,17 @@ export default function RootLayout({
       <body className={cn('font-body antialiased bg-background text-foreground')}>
         <ThemeProvider
           attribute="class"
-          defaultTheme="light"
-          enableSystem={false}
+          defaultTheme="dark"
+          enableSystem
           disableTransitionOnChange
         >
-          <MainSiteThemeWrapper>
-            <SupabaseProvider>
-              <PostHogProvider>
-                <CartProvider>
-                  {children}
-                </CartProvider>
-              </PostHogProvider>
-            </SupabaseProvider>
-          </MainSiteThemeWrapper>
+          <SupabaseProvider>
+            <PostHogProvider>
+              <CartProvider>
+                {children}
+              </CartProvider>
+            </PostHogProvider>
+          </SupabaseProvider>
         </ThemeProvider>
         <Toaster />
       </body>

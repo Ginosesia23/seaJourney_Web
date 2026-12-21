@@ -21,14 +21,12 @@ import {
   Globe,
   LogIn,
   DollarSign,
-  CreditCard,
   PenTool,
   MessageSquare,
   ClipboardCheck,
   ClipboardList,
   Database,
   UserCog,
-  UserSearch,
   ShieldCheck,
   Mail,
   Megaphone,
@@ -103,13 +101,21 @@ import {
   hasCrewPremiumPlusFeatures,
   hasPaidDashboardAccess,
   hasPassagesMapAccess as hasPassagesMapAccessGate,
+  hasVesselCrewCoverage,
   hasVesselPremiumPlusFeatures,
+  isCrewFreeAccount,
   isVesselLinkedAccount,
   isCrewLimitedAccount,
 } from "@/supabase/database/subscription-helpers"
 import { isCrewLimitedNavigationRestricted } from "@/lib/crew-vessel-feature-boost"
 import { useCrewVesselFeatureBoost } from "@/contexts/crew-vessel-feature-boost-context"
-import { getSubscriptionTierAccentColor } from "@/lib/subscription-tier-colors"
+import {
+  getSubscriptionBrandMark,
+  getSubscriptionTierAccentColor,
+} from "@/lib/subscription-tier-colors"
+import { SeaJourneyPlusIcon } from "@/components/icons/seajourney-plus-icon"
+import { SeaJourneyStandardIcon } from "@/components/icons/seajourney-standard-icon"
+import { SeaJourneyCrewFreeIcon } from "@/components/icons/seajourney-crew-free-icon"
 import { useFeatureFlags } from "@/hooks/use-feature-flags"
 import type { FeatureFlagKey } from "@/lib/feature-flags/catalog"
 import { resolveCrewRestrictedAllowedHrefs } from "@/lib/feature-flags/crew-restricted-nav"
@@ -152,7 +158,8 @@ const adminNavGroups: NavGroup[] = [
   {
     title: "People",
     items: [
-      { href: "/dashboard/users", label: "User lookup", icon: UserSearch, requiredRole: "admin", disabled: false },
+      { href: "/dashboard/crew-subscriptions", label: "Crew accounts", icon: Users, requiredRole: "admin", disabled: false },
+      { href: "/dashboard/vessel-subscriptions", label: "Vessel accounts", icon: Ship, requiredRole: "admin", disabled: false },
       { href: "/dashboard/users/transfer", label: "Transfer account", icon: ArrowRightLeft, requiredRole: "admin", disabled: false },
       { href: "/dashboard/crew-analytics", label: "Crew analytics", icon: Users, requiredRole: "admin", disabled: false },
       { href: "/dashboard/login-activity", label: "Login activity", icon: LogIn, requiredRole: "admin", disabled: false },
@@ -171,8 +178,6 @@ const adminNavGroups: NavGroup[] = [
     items: [
       { href: "/dashboard/revenue", label: "Revenue overview", icon: DollarSign, requiredRole: "admin", disabled: false },
       { href: "/dashboard/spending", label: "Spending & profit", icon: Wallet, requiredRole: "admin", disabled: false },
-      { href: "/dashboard/crew-subscriptions", label: "Crew plans", icon: CreditCard, requiredRole: "admin", disabled: false },
-      { href: "/dashboard/vessel-subscriptions", label: "Vessel plans", icon: Ship, requiredRole: "admin", disabled: false },
       { href: "/dashboard/partner-codes", label: "Partner codes", icon: TicketPercent, requiredRole: "admin", disabled: false },
       { href: "/dashboard/ad-revenue-tracking", label: "Ads tracking", icon: Megaphone, requiredRole: "admin", disabled: false },
       { href: "/dashboard/admob-earnings", label: "AdMob earnings", icon: Megaphone, requiredRole: "admin", disabled: false },
@@ -308,9 +313,7 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/dashboard/revenue", label: "Revenue overview", icon: DollarSign, requiredRole: "admin", disabled: false },
       { href: "/dashboard/spending", label: "Spending & profit", icon: Wallet, requiredRole: "admin", disabled: false },
-      { href: "/dashboard/crew-subscriptions", label: "Crew plans", icon: CreditCard, requiredRole: "admin", disabled: false },
       { href: "/dashboard/partner-codes", label: "Partner codes", icon: TicketPercent, requiredRole: "admin", disabled: false },
-      { href: "/dashboard/vessel-subscriptions", label: "Vessel plans", icon: Ship, requiredRole: "admin", disabled: false },
       { href: "/dashboard/ad-revenue-tracking", label: "Ads tracking", icon: Megaphone, requiredRole: "admin", disabled: false },
       { href: "/dashboard/admob-earnings", label: "AdMob earnings", icon: Megaphone, requiredRole: "admin", disabled: false },
       { href: "/dashboard/ambassadors", label: "Ambassadors", icon: Handshake, requiredRole: "admin", disabled: false },
@@ -322,7 +325,8 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/dashboard/platform-analytics", label: "Platform overview", icon: BarChart3, requiredRole: "admin", disabled: false },
       { href: "/dashboard/posthog", label: "PostHog", icon: Activity, requiredRole: "admin", disabled: false },
-      { href: "/dashboard/users", label: "User lookup", icon: UserSearch, requiredRole: "admin", disabled: false },
+      { href: "/dashboard/crew-subscriptions", label: "Crew accounts", icon: Users, requiredRole: "admin", disabled: false },
+      { href: "/dashboard/vessel-subscriptions", label: "Vessel accounts", icon: Ship, requiredRole: "admin", disabled: false },
       { href: "/dashboard/users/transfer", label: "Transfer account", icon: ArrowRightLeft, requiredRole: "admin", disabled: false },
       { href: "/dashboard/crew-analytics", label: "Crew analytics", icon: Users, requiredRole: "admin", disabled: false },
       { href: "/dashboard/login-activity", label: "Login activity", icon: LogIn, requiredRole: "admin", disabled: false },
@@ -403,15 +407,20 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
     return isCrewLimitedAccount(userProfile);
   }, [userProfile]);
 
-  const { boost: vesselBoost, managerTier } = useCrewVesselFeatureBoost();
+  const { boost: vesselBoost, managerTier, assignedVesselId } = useCrewVesselFeatureBoost();
   const vesselContext = React.useMemo(
-    () => ({ boost: vesselBoost, managerTier }),
-    [vesselBoost, managerTier],
+    () => ({ boost: vesselBoost, managerTier, assignedVesselId }),
+    [vesselBoost, managerTier, assignedVesselId],
   );
 
   const isCrewNavRestricted = React.useMemo(() => {
-    return isCrewLimitedNavigationRestricted(userProfile, vesselBoost);
-  }, [userProfile, vesselBoost]);
+    const coveredFree =
+      isCrewFreeAccount(userProfile) && hasVesselCrewCoverage(vesselContext);
+    return (
+      (isCrewFreeAccount(userProfile) && !coveredFree) ||
+      isCrewLimitedNavigationRestricted(userProfile, vesselBoost, vesselContext)
+    );
+  }, [userProfile, vesselBoost, vesselContext]);
 
   const hasPaidAccess = React.useMemo(() => {
     if (!userProfile) return false;
@@ -543,8 +552,6 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
   }, [userProfile, vesselBoost]);
 
   const VESSEL_PREMIUM_PLUS_NAV = new Set([
-    '/dashboard/watch-schedule',
-    '/dashboard/crew-rotation',
     '/dashboard/vessel-roles',
   ]);
 
@@ -1121,17 +1128,40 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
     return userEmail[0]?.toUpperCase() || "U";
   };
 
-  const subscriptionActiveLine = React.useMemo(() => {
-    if (!userProfile) return undefined;
-    if (userProfile.role === 'admin') return '#f87171';
-    if (!hasActiveSubscriptionEntitlement(userProfile)) return undefined;
-    const tier =
+  const accountTier = React.useMemo(() => {
+    if (!userProfile || userProfile.role === 'admin') return 'free';
+    const ownTier = (
       (userProfile as { subscription_tier?: string; subscriptionTier?: string })
         .subscription_tier ||
       userProfile.subscriptionTier ||
-      'free';
-    return getSubscriptionTierAccentColor(tier) ?? undefined;
-  }, [userProfile]);
+      'free'
+    )
+      .toString()
+      .toLowerCase();
+    if (userProfile.role === 'vessel') {
+      return hasActiveSubscriptionEntitlement(userProfile) ? ownTier : 'free';
+    }
+    if (
+      hasActiveSubscriptionEntitlement(userProfile) &&
+      getSubscriptionBrandMark(ownTier) !== 'free'
+    ) {
+      return ownTier;
+    }
+    if (managerTier) return managerTier;
+    return ownTier;
+  }, [userProfile, managerTier]);
+
+  const sidebarBrandMark = getSubscriptionBrandMark(accountTier);
+  const accountAccent = getSubscriptionTierAccentColor(accountTier);
+
+  const subscriptionActiveLine = React.useMemo(() => {
+    if (!userProfile) return undefined;
+    if (userProfile.role === 'admin') return '#f87171';
+    if (!hasActiveSubscriptionEntitlement(userProfile) && !managerTier) {
+      return undefined;
+    }
+    return accountAccent ?? undefined;
+  }, [userProfile, managerTier, accountAccent]);
 
   return (
     <TooltipProvider delayDuration={300}>
@@ -1156,17 +1186,13 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
             >
               <Link href="/dashboard">
                 <div className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-md text-sidebar-foreground">
-                  <svg 
-                    version="1.1" 
-                    viewBox="0 0 2048 1670" 
-                    className="size-7"
-                    xmlns="http://www.w3.org/2000/svg"
-                    fill="currentColor"
-                    aria-hidden
-                  >
-                    <path transform="translate(410,73)" d="m0 0h69l54 2 37 3 59 7 60 10 55 11 38 9 42 11 48 14 47 15 43 15 28 11 46 19 20 9 21 9 38 19 15 8 15 6 5 3 4-2 10-8 14-8 9-6 45-23 16-8 27-13 32-14 34-13 27-10 36-12 29-9 50-14 26-6 40-8 22-3 18-5 16-1h29l10-3 20-3 20-1h81l32 2 26 4 12 1 31 1 82 16 28 7 18 6 16 8 3 3 1 5v317l-1 153-2 15-2 2-13-2-13-8-9-6-20-11-8-6-7-7-12-9-5-4-5-2h-12l-25-10-41-20-18-6-37-8-18-1-3-1-18-2-9-3h-102l-34 5-11 3h-7l-7 3-3-2h-6l-3 1-10-2h-7l-5 2h-15l-11 4-20 8-10 6-27 12-30 11-33 14-33 15-29 15-23 13-22 13-19 12-21 13-20 13-27 18-18 13-12 9-18 13-15 11-12 9-9 7-13 12-8 7-14 12-14 11-10 9-14 11-11 10-11 9-15 13-26 22-10 8-14 11-16 13-11 9-14 11-12 9-14 11-34 26-34 24-18 12-17 11-16 10-13 8-25 14-18 10-22 12-23 12-30 15-29 13-34 14-29 11-50 17-51 15-40 10-40 9-38 7-52 7-44 4-55 3h-66l-45-2-22-3-10-4-8-8-2-5-1-17-1-46-1-215v-501l1-116 2-119 6-12 16-12 16-8 32-13 36-12 28-8 39-9 28-6 31-4 18-4 57-8 24-2z" fill="currentColor"/>
-                    <path transform="translate(1643,887)" d="m0 0h55l31 3 36 4 20 2 39 7 35 9 32 11 26 11 29 15 13 8 21 14 12 9 11 9 8 10 3 7v175l-1 98-1 24-3 23-1 4-1 20-3 7-6-2-20-12-28-15-17-10-19-9-16-7-16-12-13-8-13-4-33-8-14-5-24-5-49-8-25-2h-64l-8 3-6 3-8-1-1 3h-6l-3-3h-7l-4 1v-2h-3l-1 3-5-1-1-1-7-1v3l-5-2v2h-2v-2l-39 9-55 16-36 12-40 12-27 9-24 9-28 11-16 8-26 14-16 8-28 13-21 8-27 14-21 13-13 12-5 6-17 7-9 1-17 9-22 13-31 16-42 19-16 8-19 9-19 10-31 15-34 14-42 15-37 12-53 15-47 11-28 5-33 4-22 3-75 5h-45l-71-3-7 1-8-4-36-7-10-2-15-4-9 1h-6l-6-4-24-8-28-7-32-13-24-10-35-16-20-10-20-12-38-24-20-12-17-12-19-14-16-12-14-11-7-8v-3l4-1h7l16 8 16 10 10 5 12 3-2-10-5-11v-5l2-2 9 1 79 21 48 10 29 4 47 6 31 2h85l28-2 15-3 21-4 14-1 34-7 26-6 53-15 43-15 28-11 29-12 29-13 30-14 29-14 38-20 23-13 21-12 28-17 41-26 69-46 14-10 18-12 12-9 11-9 10-7 13-8 12-6 3-4 4-7 11-12 17-12 19-10 12-11 8-7 11-10 69-46 17-11 15-10 19-12 17-10 14-9 32-17 39-20 16-5h10l15-3 19-11 10-6 6-5h8l6 4 6 5 13-1 13-10 8-6 11-8 20-8 7-2 13 1 13 3 7-1z" fill="currentColor"/>
-                  </svg>
+                  {sidebarBrandMark === 'plus' ? (
+                    <SeaJourneyPlusIcon onDark className="size-7" />
+                  ) : sidebarBrandMark === 'standard' ? (
+                    <SeaJourneyStandardIcon onDark className="size-7" />
+                  ) : (
+                    <SeaJourneyCrewFreeIcon className="size-7 text-white" />
+                  )}
                 </div>
                 <div className="grid flex-1 text-left leading-tight">
                   <span className="truncate text-sm font-bold tracking-tight">SeaJourney</span>
@@ -1279,7 +1305,11 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
                   const iconPresentation = navIconPresentation(groupLabel, {
                     isActive,
                     isLocked: isNavLocked,
-                    coloredByGroup: true,
+                    coloredByGroup: userProfile?.role === 'admin',
+                    uniformColor:
+                      userProfile?.role === 'admin'
+                        ? null
+                        : accountAccent || 'hsl(var(--sidebar-foreground) / 0.78)',
                   });
                   
                   return (
@@ -1310,10 +1340,10 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
                                 {passagesMapNavLocked
                                   ? 'Passages map is a flagship Voyages feature. Upgrade to plot every AIS passage across your vessels on an interactive world chart.'
                                   : passageNavLocked
-                                    ? 'Passage Log is available on Crew Premium and Professional plans, or with an active vessel subscription.'
+                                    ? 'Passage Log is available on Crew Paid, or with an active vessel subscription.'
                                     : vesselPremiumNavLocked
-                                      ? 'Available on Vessel Premium and Professional plans. Upgrade to unlock watch schedules, onboard tracker, linked roles, and Form Builder.'
-                                      : 'This feature requires a Premium or Pro subscription. Upgrade to unlock advanced features.'}
+                                      ? 'Available on SeaJourney Standard and Plus. Upgrade to unlock watch schedules, onboard tracker, linked roles, and Form Builder.'
+                                      : 'This feature requires Crew Paid. Upgrade to unlock advanced features.'}
                               </p>
                             </div>
                           </TooltipContent>
@@ -1388,7 +1418,17 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
                   className="h-11 rounded-md data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground data-[active=true]:shadow-none"
                 >
                   <Avatar className="h-8 w-8 rounded-md ring-1 ring-sidebar-border/80">
-                    <AvatarFallback className="rounded-md bg-sky-500/20 text-sky-100">
+                    <AvatarFallback
+                      className="rounded-md bg-sky-500/20 text-sky-100"
+                      style={
+                        accountAccent
+                          ? {
+                              backgroundColor: `${accountAccent}33`,
+                              color: accountAccent,
+                            }
+                          : undefined
+                      }
+                    >
                       {getAvatarInitials()}
                     </AvatarFallback>
                   </Avatar>
@@ -1412,7 +1452,17 @@ export function AppSidebar({ userProfile, ...props }: AppSidebarProps) {
                 <DropdownMenuLabel className="p-0 font-normal">
                   <div className="flex items-start gap-3 px-3 py-3">
                     <Avatar className="h-10 w-10 rounded-xl">
-                      <AvatarFallback className="rounded-xl bg-primary/80 text-sm text-primary-foreground">
+                      <AvatarFallback
+                        className="rounded-xl bg-primary/80 text-sm text-primary-foreground"
+                        style={
+                          accountAccent
+                            ? {
+                                backgroundColor: accountAccent,
+                                color: '#ffffff',
+                              }
+                            : undefined
+                        }
+                      >
                         {getAvatarInitials()}
                       </AvatarFallback>
                     </Avatar>

@@ -28,6 +28,7 @@ import { Calendar as CalendarComponent } from '@/components/ui/calendar';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { SignaturePad } from '@/components/signature-pad';
+import { track } from '@/lib/analytics';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -2465,6 +2466,7 @@ export function TestimonialsWorkspace({ embedded = false }: { embedded?: boolean
       }
 
       const createdTestimonial = result.data;
+      track('testimonial_attached', { status: createdTestimonial.status || finalStatus });
       
       console.log('[TESTIMONIALS] ✅ Testimonial created successfully:', {
         id: createdTestimonial.id,
@@ -3758,7 +3760,15 @@ export function TestimonialsWorkspace({ embedded = false }: { embedded?: boolean
             <CardTitle className="text-xs font-medium">Testimonial Requests</CardTitle>
           </CardHeader>
                             <CardContent>
-            <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as any)} className="w-full">
+            <Tabs
+              value={activeTab}
+              onValueChange={(value) => {
+                setActiveTab(value as any);
+                track('testimonial_coverage_filtered', { filter: value });
+                track('records_filter_changed', { filter: value, area: 'testimonials' });
+              }}
+              className="w-full"
+            >
               <TabsList className="mb-6 grid h-auto w-full grid-cols-5 rounded-md border border-border bg-muted/40 p-0.5">
                 <TabsTrigger value="all" className="h-7 rounded-[5px] text-xs">All</TabsTrigger>
                 <TabsTrigger value="draft" className="h-7 rounded-[5px] text-xs">Draft</TabsTrigger>

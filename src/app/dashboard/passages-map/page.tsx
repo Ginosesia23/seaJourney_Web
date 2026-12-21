@@ -6148,6 +6148,8 @@ function StyleSwitcher({
                 }}
               />
               <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 text-left">
+                <span className="block truncate text-[12px] font-medium leading-tight">
                   {cfg.label}
                 </span>
                 <span className="block text-[10px] leading-tight text-white/40">
@@ -6449,8 +6451,6 @@ function MonthNavigator({
 
 function EmptyState({ message }: { message?: string }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-full border border-white/10 bg-white/5">
     <div className="flex flex-1 flex-col items-center justify-center gap-5 px-6 py-10 text-center">
       <div className="relative">
         <div
@@ -6511,8 +6511,8 @@ function PassagesMapAccessGate({
 }) {
   const router = useRouter();
   const plansLabel = isVesselAccount
-    ? 'Vessel Premium and above'
-    : 'Crew Professional (and Premium during preview)';
+    ? 'SeaJourney Standard and Plus'
+    : 'Crew Paid';
 
   return (
     <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#070e1a] px-6">
@@ -6555,4 +6555,6 @@ function PassagesMapAccessGate({
           </Button>
         </div>
       </div>
+    </div>
+  );
 }

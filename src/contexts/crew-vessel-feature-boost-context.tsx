@@ -8,13 +8,18 @@ import {
   type CrewVesselFeatureBoost,
   type CrewVesselFeatureBoostState,
 } from '@/lib/crew-vessel-feature-boost';
-import { isCrewLimitedAccount, isPersonalPlanPausedForVessel } from '@/supabase/database/subscription-helpers';
+import {
+  isCrewFreeAccount,
+  isCrewLimitedAccount,
+  isPersonalPlanPausedForVessel,
+} from '@/supabase/database/subscription-helpers';
 
 const EMPTY: CrewVesselFeatureBoostState = {
   boost: null,
   vesselId: null,
   vesselName: null,
   managerTier: null,
+  assignedVesselId: null,
 };
 
 type CrewVesselFeatureBoostContextValue = CrewVesselFeatureBoostState & {
@@ -39,22 +44,35 @@ export function CrewVesselFeatureBoostProvider({
   const { user } = useUser();
   const { supabase } = useSupabase();
   const [state, setState] = React.useState<CrewVesselFeatureBoostState>(EMPTY);
-  const [isLoading, setIsLoading] = React.useState(false);
+  const [resolvedUserId, setResolvedUserId] = React.useState<string | null>(null);
   const [refreshKey, setRefreshKey] = React.useState(0);
 
   const needsBoost =
     !!userProfile &&
-    (isCrewLimitedAccount(userProfile) || isPersonalPlanPausedForVessel(userProfile));
+    (isCrewLimitedAccount(userProfile) ||
+      isPersonalPlanPausedForVessel(userProfile) ||
+      isCrewFreeAccount(userProfile));
+
+  // Derive loading so the dashboard waits on the same render that Crew Free
+  // becomes known. A later effect would otherwise redirect before coverage loads.
+  const isLoading =
+    !!user?.id &&
+    (!userProfile || (needsBoost && resolvedUserId !== user.id));
 
   React.useEffect(() => {
-    if (!user?.id || !needsBoost) {
+    if (!user?.id || !userProfile) {
       setState(EMPTY);
-      setIsLoading(false);
+      setResolvedUserId(null);
+      return;
+    }
+
+    if (!needsBoost) {
+      setState(EMPTY);
+      setResolvedUserId(user.id);
       return;
     }
 
     let cancelled = false;
-    setIsLoading(true);
 
     void fetchCrewVesselFeatureBoost(supabase, user.id)
       .then((result) => {
@@ -65,7 +83,7 @@ export function CrewVesselFeatureBoostProvider({
         if (!cancelled) setState(EMPTY);
       })
       .finally(() => {
-        if (!cancelled) setIsLoading(false);
+        if (!cancelled) setResolvedUserId(user.id);
       });
 
     return () => {
@@ -116,10 +134,14 @@ export function useCrewVesselFeatureBoost(): CrewVesselFeatureBoostContextValue 
 }
 
 export function useEffectiveCrewFeatureTier(userProfile: unknown): string {
-  const { boost } = useCrewVesselFeatureBoost();
+  const { boost, managerTier, assignedVesselId } = useCrewVesselFeatureBoost();
   return React.useMemo(
-    () => getEffectiveCrewFeatureTier(userProfile, boost),
-    [userProfile, boost],
+    () =>
+      getEffectiveCrewFeatureTier(userProfile, boost, {
+        managerTier,
+        assignedVesselId,
+      }),
+    [userProfile, boost, managerTier, assignedVesselId],
   );
 }
 

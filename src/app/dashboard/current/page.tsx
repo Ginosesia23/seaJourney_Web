@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
+import { track } from '@/lib/analytics';
 import { UnifiedVesselSearchPicker } from '@/components/dashboard/unified-vessel-search-picker';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useUser, useSupabase } from '@/supabase';
@@ -49,7 +50,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { DateRange } from 'react-day-picker';
 import type { UserProfile, Vessel, SeaServiceRecord, StateLog, DailyStatus, VesselAssignment, PassageLog } from '@/lib/types';
-import { hasActiveSubscription, isVesselLinkedAccount } from '@/supabase/database/subscription-helpers';
+import { crewVesselLimit, isVesselLinkedAccount } from '@/supabase/database/subscription-helpers';
 import { vesselTypes, vesselTypeValues } from '@/lib/vessel-types';
 import { calculateStandbyDays } from '@/lib/standby-calculation';
 import { findMissingDays } from '@/lib/fill-missing-days';
@@ -271,45 +272,20 @@ export default function CurrentPage() {
     user?.id ? { orderBy: 'name', ascending: true } : undefined
   );
 
-  // Count vessels user has logged time on
-  const [actualVesselCount, setActualVesselCount] = useState(0);
-  
-  useEffect(() => {
-    if (!vessels || !user?.id) {
-      setActualVesselCount(0);
-      return;
-    }
+  const [vesselAssignments, setVesselAssignments] = useState<VesselAssignment[]>([]);
 
-    const countVessels = async () => {
-      let count = 0;
-      for (const vessel of vessels) {
-        const logs = await getVesselStateLogs(supabase, vessel.id, user.id);
-        if (logs && logs.length > 0) {
-          count++;
-        }
-      }
-      setActualVesselCount(count);
-    };
-
-    countVessels();
-  }, [vessels, user?.id, supabase]);
-
-  // Check vessel limit based on subscription tier
-  const hasUnlimitedVessels = useMemo(() => {
-    if (!userProfile || !userProfileRaw) return false;
-    const tier = (userProfile as any).subscription_tier || userProfile.subscriptionTier || 'free';
-    return (tier === 'premium' || tier === 'pro') && hasActiveSubscription(userProfileRaw);
-  }, [userProfile, userProfileRaw]);
-
-  const vesselLimit = hasUnlimitedVessels ? Infinity : 3;
-  const canAddVessel = hasUnlimitedVessels || actualVesselCount < vesselLimit;
+  const vesselLimit = crewVesselLimit(userProfileRaw);
+  const assignedVesselCount = useMemo(
+    () => new Set(vesselAssignments.map((assignment) => assignment.vesselId)).size,
+    [vesselAssignments],
+  );
+  const canAddVessel = vesselLimit == null || assignedVesselCount < vesselLimit;
 
   const [stateLogs, setStateLogs] = useState<StateLog[]>([]);
   const [stateLogsRefreshKey, setStateLogsRefreshKey] = useState(0);
   const [aisTrackingEnabled, setAisTrackingEnabled] = useState(false);
   const [passages, setPassages] = useState<PassageLog[]>([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
-  const [vesselAssignments, setVesselAssignments] = useState<VesselAssignment[]>([]);
 
   const currentVessel = useMemo(() => {
     console.log('[CURRENT PAGE] Computing currentVessel:', {
@@ -2251,6 +2227,7 @@ export default function CurrentPage() {
       }
       
       await updateStateLogsBatch(supabase, user.id, currentVessel.id, logs);
+      track('state_changed', { state, days: logs.length, source: 'current' });
       
       // When setting to Underway: ensure a passage exists so it shows in Passage Log Book
       let passageCreated = false;
@@ -2277,6 +2254,7 @@ export default function CurrentPage() {
               source: 'calendar',
             });
             passageCreated = true;
+            track('passage_started', { source: 'current' });
           }
         } catch (passageErr) {
           console.error('Error creating passage from current page:', passageErr);
@@ -2325,6 +2303,18 @@ export default function CurrentPage() {
 
   async function onStartServiceSubmit(data: StartServiceFormValues) {
     if (!user?.id) return;
+
+    const alreadyAssigned = vesselAssignments.some(
+      (assignment) => assignment.vesselId === data.vesselId,
+    );
+    if (!canAddVessel && !alreadyAssigned) {
+      toast({
+        title: 'Vessel limit reached',
+        description: 'Crew Free includes up to 3 vessels. Upgrade to Crew Paid to add another vessel.',
+        variant: 'destructive',
+      });
+      return;
+    }
     
     const today = startOfDay(new Date());
     const startDate = startOfDay(data.startDate);
@@ -2470,6 +2460,7 @@ export default function CurrentPage() {
     
     try {
       await updateStateLogsBatch(supabase, user.id, currentVessel.id, logs);
+      track('state_changed', { state, days: logs.length, source: 'current_range' });
       // When setting to Underway: ensure a passage exists so it shows in Passage Log Book
       let passageCreated = false;
       if (state === 'underway' && logs.length > 0) {
@@ -2495,6 +2486,7 @@ export default function CurrentPage() {
               source: 'calendar',
             });
             passageCreated = true;
+            track('passage_started', { source: 'current_range' });
           }
         } catch (passageErr) {
           console.error('Error creating passage from current page:', passageErr);
@@ -2629,6 +2621,7 @@ export default function CurrentPage() {
       }
 
       await updateStateLogsBatch(supabase, user.id, currentVessel.id, [{ date: todayKey, state }]);
+      track('state_changed', { state, days: 1, source: 'today' });
 
       // On leave cannot be part of a passage — clear the flag if it was set
       if (state === 'on-leave' && isPartOfActivePassageToday) {
@@ -2669,6 +2662,7 @@ export default function CurrentPage() {
               source: 'calendar',
             });
             passageCreated = true;
+            track('passage_started', { source: 'today' });
           }
         } catch (passageErr) {
           console.error('Error creating passage from current page:', passageErr);

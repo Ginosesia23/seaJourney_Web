@@ -226,3 +226,37 @@
     
 
 
+
+/* Public headers follow the page theme. Footers retain their navy palette. */
+.wk-site-header {
+  --wk-bg: #fff;
+  --wk-bg-raised: #f5f8fd;
+  --wk-text: #10233f;
+  --wk-text-soft: #415a72;
+  --wk-text-muted: #506787;
+  --wk-line: rgba(11, 34, 53, 0.1);
+  color: var(--wk-text);
+  background-color: var(--wk-bg);
+}
+
+.dark .wk-site-header,
+.wk-dark-bar {
+  color-scheme: dark;
+  --wk-bg: #060b17;
+  --wk-bg-raised: #0a1324;
+  --wk-text: #e7eef9;
+  --wk-text-soft: #a8b6ca;
+  --wk-text-muted: #94a3b8;
+  --wk-line: rgba(255, 255, 255, 0.08);
+  --wk-line-strong: rgba(255, 255, 255, 0.16);
+  --wk-accent: #38bdf8;
+  --wk-accent-soft: rgba(56, 189, 248, 0.14);
+  --wk-accent-ring: rgba(56, 189, 248, 0.35);
+  color: var(--wk-text);
+  background-color: var(--wk-bg);
+}
+
+footer.wk-dark-bar {
+  background-color: var(--wk-bg-raised);
+  border-top: 1px solid var(--wk-line);
+}

@@ -57,6 +57,28 @@ export async function redeemAmbassadorCode(
     return { ok: false, error: 'Code is required' };
   }
 
+  // Crew-only: reject vessel accounts before hitting the RPC.
+  const { data: userRow } = await supabaseAdmin
+    .from('users')
+    .select('role')
+    .eq('id', userId)
+    .maybeSingle();
+  const role = String(userRow?.role || 'crew').toLowerCase().trim();
+  if (role === 'vessel' || role === 'vesselmanager' || role === 'vessel_manager') {
+    return {
+      ok: false,
+      error: 'Ambassador codes are for crew accounts only',
+    };
+  }
+
+  const { resolvePlusPremiumBoostForUser } = await import('@/lib/vessel-crew-inclusion');
+  if (await resolvePlusPremiumBoostForUser(userId)) {
+    return {
+      ok: false,
+      error: 'Ambassador codes do not stack with SeaJourney Plus coverage',
+    };
+  }
+
   const { data, error } = await supabaseAdmin.rpc('redeem_ambassador_code', {
     p_user_id: userId,
     p_code: normalized,
@@ -96,6 +118,15 @@ export async function redeemSignupCode(
   }
   if (amb.error && amb.error !== 'Invalid code') {
     return { ...amb, kind: 'ambassador' };
+  }
+
+  const { resolvePlusPremiumBoostForUser } = await import('@/lib/vessel-crew-inclusion');
+  if (await resolvePlusPremiumBoostForUser(userId)) {
+    return {
+      kind: 'partner',
+      ok: false,
+      error: 'School codes do not stack with SeaJourney Plus coverage',
+    };
   }
 
   const { redeemPartnerPromoCode } = await import('@/lib/partner-promo');

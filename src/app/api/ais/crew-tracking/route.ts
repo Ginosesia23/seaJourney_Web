@@ -57,7 +57,7 @@ async function authenticateCrew(request: NextRequest) {
       error: NextResponse.json(
         {
           error:
-            'Live AIS tracking requires Crew Premium or Professional. Upgrade to enable.',
+            'Live AIS tracking requires Crew Paid. Upgrade to enable.',
         },
         { status: 402 },
       ),

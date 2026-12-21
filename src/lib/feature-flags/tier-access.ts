@@ -37,6 +37,8 @@ import {
 import {
   canonicalizeVesselTier,
   hasActiveSubscription,
+  hasVesselCrewCoverage,
+  isCrewFreeAccount,
   isCrewLimitedAccount,
   isPersonalPlanPausedForVessel,
 } from '@/supabase/database/subscription-helpers';
@@ -56,6 +58,8 @@ export type CrewTierSlug =
 
 export type VesselTierSlug =
   | 'free'
+  | 'vessel_standard'
+  | 'vessel_plus'
   | 'vessel_lite'
   | 'vessel_basic'
   | 'vessel_pro'
@@ -79,6 +83,7 @@ export type FeatureTierAccess = {
 export type FeatureAccessVesselContext = {
   boost?: CrewVesselFeatureBoost | null;
   managerTier?: string | null;
+  assignedVesselId?: string | null;
 };
 
 export function normalizeFeatureAccessVesselContext(
@@ -90,13 +95,19 @@ export function normalizeFeatureAccessVesselContext(
   return {
     boost: input.boost ?? null,
     managerTier: input.managerTier ?? null,
+    assignedVesselId: input.assignedVesselId ?? null,
   };
 }
 
 /** Crew on a vessel-managed plan (crew_limited or personal plan paused on assignment). */
-export function isVesselManagedCrewAccount(profile: unknown): boolean {
+export function isVesselManagedCrewAccount(
+  profile: unknown,
+  vesselContext?: FeatureAccessVesselContext | null,
+): boolean {
   return (
-    isCrewLimitedAccount(profile) || isPersonalPlanPausedForVessel(profile)
+    isCrewLimitedAccount(profile) ||
+    isPersonalPlanPausedForVessel(profile) ||
+    (isCrewFreeAccount(profile) && hasVesselCrewCoverage(vesselContext))
   );
 }
 
@@ -119,6 +130,9 @@ export const CREW_SELF_SERVE_LADDER: CrewTierSlug[] = [
 
 export const VESSEL_TIER_LADDER: VesselTierSlug[] = [
   'free',
+  'vessel_standard',
+  'vessel_plus',
+  // Legacy (kept for historical rows / admin)
   'vessel_lite',
   'vessel_basic',
   'vessel_pro',
@@ -137,10 +151,12 @@ export const CREW_TIER_LABELS: Record<CrewTierSlug, string> = {
 
 export const VESSEL_TIER_LABELS: Record<VesselTierSlug, string> = {
   free: 'Free',
-  vessel_lite: 'Vessel Standard',
-  vessel_basic: 'Vessel Premium',
-  vessel_pro: 'Vessel Professional',
-  vessel_fleet: 'Vessel Fleet',
+  vessel_standard: 'SeaJourney Standard',
+  vessel_plus: 'SeaJourney Plus',
+  vessel_lite: 'Vessel Standard (legacy)',
+  vessel_basic: 'Vessel Premium (legacy)',
+  vessel_pro: 'Vessel Professional (legacy)',
+  vessel_fleet: 'Vessel Fleet (legacy)',
 };
 
 const CREW_TIER_RANK: Record<CrewTierSlug, number> = {
@@ -155,10 +171,13 @@ const CREW_TIER_RANK: Record<CrewTierSlug, number> = {
 
 const VESSEL_TIER_RANK: Record<VesselTierSlug, number> = {
   free: 0,
+  vessel_standard: 1,
+  vessel_plus: 2,
+  // Legacy ranks aligned roughly with old ladder for min-tier inheritance
   vessel_lite: 1,
   vessel_basic: 2,
-  vessel_pro: 3,
-  vessel_fleet: 4,
+  vessel_pro: 2,
+  vessel_fleet: 2,
 };
 
 const CREW_SET_PREFIX = 'set:';
@@ -629,8 +648,26 @@ export function meetsFeatureTierAccess(
       return true;
     }
 
-    if (isVesselManagedCrewAccount(profile)) {
-      if (!crewTierSetAllows(crewTiers, 'crew_limited')) return false;
+    const accessContext = normalizeFeatureAccessVesselContext(vesselContext);
+    if (isVesselManagedCrewAccount(profile, accessContext)) {
+      const { boost } = accessContext;
+      const effective = canonicalCrewTierForAccess(
+        getEffectiveCrewFeatureTier(profile, boost ?? null, accessContext),
+      );
+      const limited = effective === 'crew_limited' || effective === 'free';
+      if (limited) {
+        if (
+          !crewTierSetAllows(crewTiers, 'crew_limited') &&
+          !crewTierSetAllows(crewTiers, 'free')
+        ) {
+          return false;
+        }
+      } else if (
+        !crewTierSetAllows(crewTiers, effective) &&
+        !crewTierSetAllows(crewTiers, 'premium')
+      ) {
+        return false;
+      }
       if (vesselTiers != null) {
         if (vesselTiers.length === 0) return false;
         if (!managerTier) return false;

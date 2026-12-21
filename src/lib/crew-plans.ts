@@ -1,0 +1,67 @@
+/**
+ * Individual crew plans. Two sale plans only: Free (limited app) and Paid (all app features).
+ * DB key for Crew Paid remains `premium`. New checkouts use the £6.99 Stripe price.
+ * Legacy `standard` / `professional` stay grandfathered until renewal.
+ */
+
+export const CREW_PAID_TIER = 'premium' as const;
+export const CREW_PAID_MONTHLY_GBP = 6.99;
+
+export const CREW_FREE_FEATURES: string[] = [
+  'Manual sea-time logging and calendar',
+  'Up to 3 vessels',
+  'Crew records and online testimonial storage',
+];
+
+export const CREW_LIMITED_FEATURES: string[] = [
+  'Sea-time logging and calendar',
+  'Vessel assignment and shared record',
+  'Testimonial requests',
+  'Basic PDF export',
+  'Ticket progress basics',
+];
+
+export const CREW_PAID_FEATURES: string[] = [
+  'Everything in Crew Free',
+  'Personal AIS history and live tracking',
+  'Passage logbook',
+  'Bridge watch log',
+  'MCA forms and document generation',
+  'Visa tracker',
+  'Certificate expiry',
+  'Advanced analytics',
+  'Multi-format exports',
+];
+
+export const CREW_FREE_PLAN = {
+  name: 'Crew Free',
+  catalogKey: 'free',
+  price: '£0.00',
+  priceSuffix: '/ month',
+  description: 'Manual logging and online crew records. No AIS.',
+  features: CREW_FREE_FEATURES,
+  cta: 'Get started',
+} as const;
+
+export const CREW_PAID_PLAN = {
+  name: 'Crew Paid',
+  catalogKey: CREW_PAID_TIER,
+  price: `£${CREW_PAID_MONTHLY_GBP.toFixed(2)}`,
+  priceSuffix: '/ month',
+  description: 'All app features for crew without a paying vessel.',
+  features: CREW_PAID_FEATURES,
+  cta: 'Get Started',
+  highlighted: true,
+} as const;
+
+/** Paid-app crew tiers, including grandfathered removed tiers until renewal. */
+export const CREW_PAID_OR_GRANDFATHERED_TIERS = new Set<string>([
+  'premium',
+  'standard',
+  'pro',
+  'professional',
+]);
+
+export function isCrewPaidOrGrandfatheredTier(tier: string | null | undefined): boolean {
+  return CREW_PAID_OR_GRANDFATHERED_TIERS.has((tier || '').toLowerCase().trim());
+}

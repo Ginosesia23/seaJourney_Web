@@ -23,6 +23,7 @@ import {
   type VesselTierSlug,
 } from '@/lib/feature-flags/tier-access';
 import { resolveCrewVesselFeatureBoostForUser } from '@/lib/crew-vessel-feature-boost.server';
+import { isCrewFreeAccount } from '@/supabase/database/subscription-helpers';
 
 export type FeatureFlagNote = {
   id: string;
@@ -186,9 +187,8 @@ export async function isFeatureAccessibleServer(
 
   const access = state.tierAccess[key];
   if (
-    access?.minVesselTier &&
-    isVesselManagedCrewAccount(opts.profile) &&
-    !vesselContext.managerTier
+    (isVesselManagedCrewAccount(opts.profile) || isCrewFreeAccount(opts.profile)) &&
+    (!vesselContext.managerTier || !vesselContext.assignedVesselId)
   ) {
     const userId =
       opts.userId ||
@@ -198,6 +198,7 @@ export async function isFeatureAccessibleServer(
       vesselContext = {
         boost: resolved.boost,
         managerTier: resolved.managerTier,
+        assignedVesselId: resolved.assignedVesselId,
       };
     }
   }

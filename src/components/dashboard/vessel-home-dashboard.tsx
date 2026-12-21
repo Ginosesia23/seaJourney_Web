@@ -376,7 +376,28 @@ export function VesselHomeDashboard({
             tone: 'amber',
           });
         }
-        for (const row of coverageRes.data ?? []) {
+        const pendingCoverage = coverageRes.data ?? [];
+        const coverageCrewIds = [
+          ...new Set(
+            pendingCoverage
+              .map((row) => row.crew_user_id as string | null)
+              .filter((id): id is string => !!id),
+          ),
+        ];
+        const assignedCoverageCrew = new Set<string>();
+        if (coverageCrewIds.length > 0) {
+          const { data: coverageAssignments } = await supabase
+            .from('vessel_assignments')
+            .select('user_id')
+            .eq('vessel_id', vesselId)
+            .in('user_id', coverageCrewIds)
+            .is('end_date', null);
+          for (const row of coverageAssignments ?? []) {
+            if (row.user_id) assignedCoverageCrew.add(row.user_id as string);
+          }
+        }
+        for (const row of pendingCoverage) {
+          if (!assignedCoverageCrew.has(String(row.crew_user_id || ''))) continue;
           attentionItems.push({
             id: `coverage-${row.id}`,
             title: 'Plan coverage request',

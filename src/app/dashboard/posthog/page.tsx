@@ -33,7 +33,18 @@ import type {
   PostHogRange,
 } from '@/lib/posthog';
 import { PostHogUsageMap } from '@/components/dashboard/posthog-usage-map';
+import {
+  PostHogAisVesselMap,
+  type AisMapVessel,
+} from '@/components/dashboard/posthog-ais-vessel-map';
+import {
+  PRODUCT_EVENT_AREAS,
+  productEventArea,
+  productEventLabel,
+  type ProductEventArea,
+} from '@/lib/posthog-product-events';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -234,6 +245,18 @@ export default function PostHogAnalyticsPage() {
   const [configured, setConfigured] = useState(true);
   const [openException, setOpenException] = useState<string | null>(null);
   const [tab, setTab] = useState('overview');
+  const showingAis = tab === 'ais';
+  const [productArea, setProductArea] = useState<ProductEventArea | 'all'>('all');
+  const [eventQuery, setEventQuery] = useState('');
+  const [aisVessels, setAisVessels] = useState<AisMapVessel[]>([]);
+  const [aisCounts, setAisCounts] = useState({
+    tracked: 0,
+    mapped: 0,
+    stale: 0,
+    missingPosition: 0,
+  });
+  const [aisLoading, setAisLoading] = useState(true);
+  const [aisError, setAisError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isLoadingProfile && userProfileRaw && !isAdmin) {
@@ -277,10 +300,53 @@ export default function PostHogAnalyticsPage() {
     }
   }, [isAdmin, user, supabase, range]);
 
+  const loadAisMap = useCallback(async () => {
+    if (!isAdmin || !user) return;
+    setAisLoading(true);
+    setAisError(null);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const res = await fetch('/api/admin/ais-vessel-map', {
+        headers: session?.access_token
+          ? { Authorization: `Bearer ${session.access_token}` }
+          : {},
+        cache: 'no-store',
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(body.error || `Request failed (${res.status})`);
+      }
+      setAisVessels(Array.isArray(body.vessels) ? body.vessels : []);
+      setAisCounts({
+        tracked: Number(body.counts?.tracked) || 0,
+        mapped: Number(body.counts?.mapped) || 0,
+        stale: Number(body.counts?.stale) || 0,
+        missingPosition: Number(body.counts?.missingPosition) || 0,
+      });
+    } catch (e: unknown) {
+      setAisVessels([]);
+      setAisError(e instanceof Error ? e.message : 'Failed to load AIS vessel map');
+    } finally {
+      setAisLoading(false);
+    }
+  }, [isAdmin, user, supabase]);
+
   useEffect(() => {
-    if (isAdmin) void load();
-    else if (!isLoadingProfile) setIsLoading(false);
+    if (isAdmin) {
+      void load();
+    } else if (!isLoadingProfile) {
+      setIsLoading(false);
+      setAisLoading(false);
+    }
   }, [isAdmin, isLoadingProfile, load]);
+
+  useEffect(() => {
+    if (isAdmin && showingAis) void loadAisMap();
+  }, [isAdmin, showingAis, loadAisMap]);
+
+  const refreshing = showingAis ? aisLoading : isLoading;
 
   const matchedPeople = data?.people.filter((p) => p.matchedUser).length ?? 0;
   const identifiedPeople = data?.people.filter((p) => !p.anonymous).length ?? 0;
@@ -297,10 +363,45 @@ export default function PostHogAnalyticsPage() {
   if (!isAdmin) return null;
 
   const totals = data?.totals;
+  const productEvents = data?.productEvents ?? [];
+  const productActions = productEvents
+    .filter((row) => row.area !== 'core')
+    .reduce((sum, row) => sum + row.count, 0);
+  const productActionsPrev = productEvents
+    .filter((row) => row.area !== 'core')
+    .reduce((sum, row) => sum + row.countPrev, 0);
+  const filteredProductEvents = productEvents.filter((row) => {
+    if (productArea !== 'all' && row.area !== productArea) return false;
+    if (!eventQuery.trim()) return true;
+    const q = eventQuery.trim().toLowerCase();
+    return (
+      row.event.includes(q) ||
+      productEventLabel(row.event).toLowerCase().includes(q)
+    );
+  });
+  const filteredProductRecent = (data?.productRecent ?? []).filter((row) => {
+    if (productArea !== 'all' && productEventArea(row.event) !== productArea) return false;
+    if (!eventQuery.trim()) return true;
+    const q = eventQuery.trim().toLowerCase();
+    return (
+      row.event.includes(q) ||
+      productEventLabel(row.event).toLowerCase().includes(q) ||
+      (row.detail || '').toLowerCase().includes(q) ||
+      (row.screen || '').toLowerCase().includes(q)
+    );
+  });
+  const filteredBreakdowns = (data?.productBreakdowns ?? []).filter((row) => {
+    if (row.detail === '(none)') return false;
+    if (productArea !== 'all' && productEventArea(row.event) !== productArea) return false;
+    return true;
+  });
+
   const tabs = [
     { id: 'overview', label: 'Overview' },
+    { id: 'product', label: 'Product' },
     { id: 'audience', label: 'Audience' },
-    { id: 'map', label: 'Map' },
+    { id: 'map', label: 'Usage map' },
+    { id: 'ais', label: 'AIS map' },
     { id: 'events', label: 'Events' },
     { id: 'people', label: 'People' },
     {
@@ -331,9 +432,9 @@ export default function PostHogAnalyticsPage() {
           tone: 'emerald' as const,
         },
         {
-          label: 'Events',
-          value: formatInt(totals.events),
-          hint: `${totals.avgEventsPerSession} / session avg`,
+          label: 'Product actions',
+          value: formatInt(productActions),
+          hint: changeHint(productActions, productActionsPrev),
           tone: 'default' as const,
         },
         {
@@ -367,11 +468,12 @@ export default function PostHogAnalyticsPage() {
           </h1>
           <p className="max-w-2xl text-sm text-muted-foreground">
             Live product analytics matched to SeaJourney accounts when identify
-            succeeds. Admins are excluded from capture.
+            succeeds. Product actions cover auth, logging, records, upgrades, and
+            support. Admins are excluded from capture.
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {data?.generatedAt ? (
+          {!showingAis && data?.generatedAt ? (
             <div className="hidden items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground sm:flex">
               Updated{' '}
               <span className="font-mono tabular-nums text-foreground">
@@ -380,6 +482,7 @@ export default function PostHogAnalyticsPage() {
             </div>
           ) : null}
           <Select
+            disabled={showingAis}
             value={range}
             onValueChange={(v) => setRange(v as PostHogRange)}
           >
@@ -402,10 +505,12 @@ export default function PostHogAnalyticsPage() {
             variant="outline"
             size="sm"
             className="h-8 gap-1.5 rounded-md border-border text-xs"
-            onClick={() => void load()}
-            disabled={isLoading}
+            onClick={() => {
+              void (showingAis ? loadAisMap() : load());
+            }}
+            disabled={refreshing}
           >
-            {isLoading ? (
+            {refreshing ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <RefreshCw className="h-3.5 w-3.5" />
@@ -415,74 +520,366 @@ export default function PostHogAnalyticsPage() {
         </div>
       </div>
 
-      {!configured ? (
-        <StudioPanel
-          title="Connect PostHog"
-          description="Server env vars required to query the API"
-        >
-          <p className="px-4 py-4 text-sm text-muted-foreground">{error}</p>
-        </StudioPanel>
-      ) : isLoading && !data ? (
-        <div className="flex items-center justify-center rounded-md border border-border bg-muted/40 py-20 text-muted-foreground">
-          <Loader2 className="h-5 w-5 animate-spin" />
-        </div>
-      ) : error && !data ? (
-        <StudioPanel title="Could not load analytics">
-          <p className="px-4 py-4 text-sm text-destructive">{error}</p>
-        </StudioPanel>
-      ) : totals && data ? (
-        <>
-          {/* Stats — kept as top section */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-            {statTiles.map((tile) => (
-              <div
-                key={tile.label}
-                className="overflow-hidden rounded-md border border-border bg-background"
-              >
-                <div className="border-b border-border bg-muted/40 px-3 py-2">
-                  <span className="text-[11px] font-medium text-muted-foreground">
-                    {tile.label}
-                  </span>
+      <Tabs value={tab} onValueChange={setTab} className="flex flex-col gap-4">
+        <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 rounded-md border border-border bg-muted/40 p-0.5">
+          {tabs.map((t) => (
+            <TabsTrigger
+              key={t.id}
+              value={t.id}
+              className="h-7 gap-1.5 rounded-[5px] px-2.5 text-xs text-muted-foreground shadow-none data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
+            >
+              {t.label}
+              {'count' in t && typeof t.count === 'number' && t.count > 0 ? (
+                <span className="rounded px-1 font-mono text-[10px] tabular-nums text-muted-foreground">
+                  {t.count}
+                </span>
+              ) : null}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+
+        <TabsContent value="ais" className="mt-0">
+          <StudioPanel
+            title="AIS vessel map"
+            description="Last stored AIS fetch for every vessel currently using tracking. This map reads the database only."
+          >
+            {aisLoading ? (
+              <div className="flex items-center justify-center py-16 text-muted-foreground">
+                <Loader2 className="h-5 w-5 animate-spin" />
+              </div>
+            ) : aisError ? (
+              <p className="px-4 py-4 text-sm text-destructive">{aisError}</p>
+            ) : (
+              <>
+                <div className="grid gap-3 border-b px-4 py-3 sm:grid-cols-4">
+                  {[
+                    { label: 'Tracked vessels', value: aisCounts.tracked },
+                    { label: 'On the map', value: aisCounts.mapped },
+                    { label: 'Stale fixes', value: aisCounts.stale },
+                    { label: 'No position yet', value: aisCounts.missingPosition },
+                  ].map((item) => (
+                    <div key={item.label}>
+                      <p className="text-[11px] text-muted-foreground">{item.label}</p>
+                      <p className="font-mono text-lg tabular-nums">{item.value}</p>
+                    </div>
+                  ))}
                 </div>
-                <div className="px-3 py-3">
-                  <div
+                <PostHogAisVesselMap vessels={aisVessels} />
+              </>
+            )}
+          </StudioPanel>
+        </TabsContent>
+
+        {showingAis ? null : !configured ? (
+          <StudioPanel
+            title="Connect PostHog"
+            description="Server env vars required to query the API"
+          >
+            <p className="px-4 py-4 text-sm text-muted-foreground">{error}</p>
+          </StudioPanel>
+        ) : isLoading && !data ? (
+          <div className="flex items-center justify-center rounded-md border border-border bg-muted/40 py-20 text-muted-foreground">
+            <Loader2 className="h-5 w-5 animate-spin" />
+          </div>
+        ) : error && !data ? (
+          <StudioPanel title="Could not load analytics">
+            <p className="px-4 py-4 text-sm text-destructive">{error}</p>
+          </StudioPanel>
+        ) : totals && data ? (
+          <>
+            {/* Stats — kept as top section */}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+              {statTiles.map((tile) => (
+                <div
+                  key={tile.label}
+                  className="overflow-hidden rounded-md border border-border bg-background"
+                >
+                  <div className="border-b border-border bg-muted/40 px-3 py-2">
+                    <span className="text-[11px] font-medium text-muted-foreground">
+                      {tile.label}
+                    </span>
+                  </div>
+                  <div className="px-3 py-3">
+                    <div
+                      className={cn(
+                        'font-mono text-xl font-medium tabular-nums tracking-tight',
+                        tile.tone === 'emerald' && 'text-emerald-600',
+                        tile.tone === 'sky' && 'text-sky-600',
+                        tile.tone === 'amber' && 'text-amber-600',
+                        tile.tone === 'destructive' && 'text-destructive',
+                        tile.tone === 'default' && 'text-foreground',
+                      )}
+                    >
+                      {tile.value}
+                    </div>
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      {tile.hint}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <TabsContent value="product" className="mt-0 flex flex-col gap-4">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap gap-1 rounded-md border border-border bg-muted/40 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setProductArea('all')}
                     className={cn(
-                      'font-mono text-xl font-medium tabular-nums tracking-tight',
-                      tile.tone === 'emerald' && 'text-emerald-600',
-                      tile.tone === 'sky' && 'text-sky-600',
-                      tile.tone === 'amber' && 'text-amber-600',
-                      tile.tone === 'destructive' && 'text-destructive',
-                      tile.tone === 'default' && 'text-foreground',
+                      'h-7 rounded-[5px] px-2.5 text-xs',
+                      productArea === 'all'
+                        ? 'bg-background text-foreground shadow-sm'
+                        : 'text-muted-foreground',
                     )}
                   >
-                    {tile.value}
-                  </div>
-                  <p className="mt-1 text-[11px] text-muted-foreground">
-                    {tile.hint}
-                  </p>
+                    All areas
+                  </button>
+                  {PRODUCT_EVENT_AREAS.map((area) => (
+                    <button
+                      key={area.id}
+                      type="button"
+                      onClick={() => setProductArea(area.id)}
+                      className={cn(
+                        'h-7 rounded-[5px] px-2.5 text-xs',
+                        productArea === area.id
+                          ? 'bg-background text-foreground shadow-sm'
+                          : 'text-muted-foreground',
+                      )}
+                    >
+                      {area.label}
+                    </button>
+                  ))}
                 </div>
+                <Input
+                  value={eventQuery}
+                  onChange={(e) => setEventQuery(e.target.value)}
+                  placeholder="Filter events"
+                  className="h-8 max-w-xs rounded-md text-xs"
+                />
               </div>
-            ))}
-          </div>
 
-          {/* Tabs */}
-          <Tabs value={tab} onValueChange={setTab} className="flex flex-col gap-4">
-            <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 rounded-md border border-border bg-muted/40 p-0.5">
-              {tabs.map((t) => (
-                <TabsTrigger
-                  key={t.id}
-                  value={t.id}
-                  className="h-7 gap-1.5 rounded-[5px] px-2.5 text-xs text-muted-foreground shadow-none data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm"
+              <StudioPanel
+                title="Product activity"
+                description={`Auth, logging, records, upgrades, and support · last ${data.days} days`}
+              >
+                {(data.productTrend ?? []).length === 0 ? (
+                  <EmptyCell>No product events in this range yet.</EmptyCell>
+                ) : (
+                  <div className="h-64 w-full px-2 py-3">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart
+                        data={data.productTrend}
+                        margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
+                        <XAxis
+                          dataKey="day"
+                          tickFormatter={(v) => format(parseISO(String(v)), 'd MMM')}
+                          tick={{ fontSize: 11 }}
+                        />
+                        <YAxis tick={{ fontSize: 11 }} allowDecimals={false} width={36} />
+                        <Tooltip
+                          contentStyle={{
+                            borderRadius: 8,
+                            border: '1px solid hsl(var(--border))',
+                            background: 'hsl(var(--background))',
+                            fontSize: 12,
+                          }}
+                          labelFormatter={(v) => format(parseISO(String(v)), 'd MMM yyyy')}
+                        />
+                        <Area type="monotone" dataKey="log" name="Log" stroke="hsl(142 76% 36%)" fill="hsl(142 76% 36%)" fillOpacity={0.12} strokeWidth={2} />
+                        <Area type="monotone" dataKey="records" name="Records" stroke="hsl(199 89% 48%)" fill="hsl(199 89% 48%)" fillOpacity={0.08} strokeWidth={1.5} />
+                        <Area type="monotone" dataKey="auth" name="Auth" stroke="hsl(38 92% 50%)" fill="hsl(38 92% 50%)" fillOpacity={0.08} strokeWidth={1.5} />
+                        <Area type="monotone" dataKey="support" name="Support" stroke="hsl(262 83% 58%)" fill="hsl(262 83% 58%)" fillOpacity={0.08} strokeWidth={1.5} />
+                        <Area type="monotone" dataKey="money" name="Money" stroke="hsl(var(--muted-foreground))" fill="hsl(var(--muted-foreground))" fillOpacity={0.06} strokeWidth={1.5} />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </StudioPanel>
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                {(data.productFunnels ?? []).map((funnel) => (
+                  <StudioPanel
+                    key={funnel.id}
+                    title={funnel.label}
+                    description={funnel.description}
+                  >
+                    <div className="space-y-3 px-4 py-3">
+                      {funnel.steps.map((step) => (
+                        <div key={step.event} className="space-y-1">
+                          <div className="flex items-center justify-between gap-3 text-xs">
+                            <span>{productEventLabel(step.event)}</span>
+                            <span className="font-mono tabular-nums text-muted-foreground">
+                              {formatInt(step.users)} people · {step.fromFirst}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                            <div
+                              className="h-full rounded-full bg-foreground/70"
+                              style={{ width: `${Math.max(step.fromFirst, step.users > 0 ? 4 : 0)}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </StudioPanel>
+                ))}
+              </div>
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                <StudioPanel
+                  title="Named screens"
+                  description="From page_opened, using Settings, Career, and similar names"
                 >
-                  {t.label}
-                  {'count' in t && typeof t.count === 'number' && t.count > 0 ? (
-                    <span className="rounded px-1 font-mono text-[10px] tabular-nums text-muted-foreground">
-                      {t.count}
-                    </span>
-                  ) : null}
-                </TabsTrigger>
-              ))}
-            </TabsList>
+                  <RankTable
+                    empty="Named screens appear after the updated app sends page_opened."
+                    columns={[
+                      { key: 'screen', label: 'Screen' },
+                      { key: 'views', label: 'Views', align: 'right' },
+                      { key: 'users', label: 'Users', align: 'right' },
+                    ]}
+                    rows={(data.namedScreens ?? []).map((row) => ({
+                      screen: row.screen,
+                      views: formatInt(row.views),
+                      users: (
+                        <span className="text-muted-foreground">{formatInt(row.users)}</span>
+                      ),
+                    }))}
+                  />
+                </StudioPanel>
+
+                <StudioPanel title="Platform" description="PostHog library on captured events">
+                  <RankTable
+                    empty="No platform data yet."
+                    columns={[
+                      { key: 'platform', label: 'Platform' },
+                      { key: 'users', label: 'Users', align: 'right' },
+                      { key: 'events', label: 'Events', align: 'right' },
+                    ]}
+                    rows={(data.platforms ?? []).map((row) => ({
+                      platform: row.platform,
+                      users: formatInt(row.users),
+                      events: (
+                        <span className="text-muted-foreground">{formatInt(row.events)}</span>
+                      ),
+                    }))}
+                  />
+                </StudioPanel>
+              </div>
+
+              <StudioPanel
+                title="Product events"
+                description="Counts and people versus the previous period of the same length"
+              >
+                <RankTable
+                  empty="No matching product events."
+                  columns={[
+                    { key: 'event', label: 'Event' },
+                    { key: 'area', label: 'Area' },
+                    { key: 'count', label: 'Count', align: 'right' },
+                    { key: 'users', label: 'People', align: 'right' },
+                    { key: 'change', label: 'Vs previous', align: 'right' },
+                  ]}
+                  rows={filteredProductEvents.map((row) => ({
+                    event: (
+                      <div>
+                        <div className="text-xs">{productEventLabel(row.event)}</div>
+                        <div className="font-mono text-[10px] text-muted-foreground">{row.event}</div>
+                      </div>
+                    ),
+                    area: (
+                      <span className="capitalize text-muted-foreground">
+                        {PRODUCT_EVENT_AREAS.find((area) => area.id === row.area)?.label || row.area}
+                      </span>
+                    ),
+                    count: formatInt(row.count),
+                    users: formatInt(row.users),
+                    change: (
+                      <span className="text-muted-foreground">
+                        {changeHint(row.count, row.countPrev)}
+                      </span>
+                    ),
+                  }))}
+                />
+              </StudioPanel>
+
+              <StudioPanel
+                title="Event details"
+                description="Failure reasons, plans, states, filters, and document types"
+              >
+                <RankTable
+                  empty="No event properties in this range yet."
+                  columns={[
+                    { key: 'event', label: 'Event' },
+                    { key: 'detail', label: 'Detail' },
+                    { key: 'count', label: 'Count', align: 'right' },
+                    { key: 'users', label: 'People', align: 'right' },
+                  ]}
+                  rows={filteredBreakdowns.map((row) => ({
+                    event: productEventLabel(row.event),
+                    detail: (
+                      <span className="font-mono text-[11px]">{row.detail}</span>
+                    ),
+                    count: formatInt(row.count),
+                    users: (
+                      <span className="text-muted-foreground">{formatInt(row.users)}</span>
+                    ),
+                  }))}
+                />
+              </StudioPanel>
+
+              <StudioPanel
+                title="Recent product actions"
+                description="Named events only, with screen and detail"
+              >
+                {filteredProductRecent.length === 0 ? (
+                  <EmptyCell>No product actions in this range.</EmptyCell>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="border-border hover:bg-transparent">
+                        <TableHead className="h-9 bg-muted/40 pl-4 text-[11px] font-normal text-muted-foreground">When</TableHead>
+                        <TableHead className="h-9 bg-muted/40 text-[11px] font-normal text-muted-foreground">Action</TableHead>
+                        <TableHead className="h-9 bg-muted/40 text-[11px] font-normal text-muted-foreground">Person</TableHead>
+                        <TableHead className="hidden h-9 bg-muted/40 text-[11px] font-normal text-muted-foreground md:table-cell">Screen</TableHead>
+                        <TableHead className="h-9 bg-muted/40 pr-4 text-[11px] font-normal text-muted-foreground">Detail</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredProductRecent.map((row, i) => (
+                        <TableRow
+                          key={`${row.timestamp}-${row.event}-${i}`}
+                          className="border-border bg-background hover:bg-muted/40"
+                        >
+                          <TableCell className="py-2 pl-4 text-xs tabular-nums whitespace-nowrap text-muted-foreground">
+                            {formatTs(row.timestamp)}
+                          </TableCell>
+                          <TableCell className="py-2">
+                            <div className="text-xs">{productEventLabel(row.event)}</div>
+                            <div className="font-mono text-[10px] text-muted-foreground">{row.event}</div>
+                          </TableCell>
+                          <TableCell className="py-2">
+                            <PersonCell
+                              matched={row.matchedUser}
+                              email={row.email}
+                              distinctId={row.distinctId}
+                            />
+                          </TableCell>
+                          <TableCell className="hidden py-2 text-xs md:table-cell">
+                            {row.screen || row.path || '—'}
+                          </TableCell>
+                          <TableCell className="py-2 pr-4 text-xs text-muted-foreground">
+                            {row.detail || '—'}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </StudioPanel>
+            </TabsContent>
 
             <TabsContent value="overview" className="mt-0 flex flex-col gap-4">
               <StudioPanel
@@ -601,6 +998,29 @@ export default function PostHogAnalyticsPage() {
               </StudioPanel>
 
               <div className="grid gap-4 lg:grid-cols-2">
+                <StudioPanel
+                  title="Named screens"
+                  description="Readable screen names from page_opened"
+                >
+                  <RankTable
+                    empty="Named screens appear after page_opened starts arriving."
+                    columns={[
+                      { key: 'screen', label: 'Screen' },
+                      { key: 'views', label: 'Views', align: 'right' },
+                      { key: 'users', label: 'Users', align: 'right' },
+                    ]}
+                    rows={(data.namedScreens ?? []).slice(0, 8).map((row) => ({
+                      screen: row.screen,
+                      views: formatInt(row.views),
+                      users: (
+                        <span className="text-muted-foreground">
+                          {formatInt(row.users)}
+                        </span>
+                      ),
+                    }))}
+                  />
+                </StudioPanel>
+
                 <StudioPanel title="Top pages" description="By pageview count">
                   <RankTable
                     empty="No pageviews yet."
@@ -689,7 +1109,10 @@ export default function PostHogAnalyticsPage() {
                     ]}
                     rows={(data.customEvents ?? []).map((row) => ({
                       event: (
-                        <span className="font-mono text-[11px]">{row.event}</span>
+                        <div>
+                          <div className="text-xs">{productEventLabel(row.event)}</div>
+                          <div className="font-mono text-[10px] text-muted-foreground">{row.event}</div>
+                        </div>
                       ),
                       count: formatInt(row.count),
                       users: (
@@ -914,7 +1337,7 @@ export default function PostHogAnalyticsPage() {
                           Person
                         </TableHead>
                         <TableHead className="hidden h-9 bg-muted/40 text-[11px] font-normal text-muted-foreground md:table-cell">
-                          Path
+                          Screen
                         </TableHead>
                         <TableHead className="h-9 bg-muted/40 pr-4 text-[11px] font-normal text-muted-foreground">
                           Client
@@ -930,8 +1353,12 @@ export default function PostHogAnalyticsPage() {
                           <TableCell className="py-2 pl-4 text-xs tabular-nums whitespace-nowrap text-muted-foreground">
                             {formatTs(row.timestamp)}
                           </TableCell>
-                          <TableCell className="py-2 font-mono text-[11px]">
-                            {row.event}
+                          <TableCell className="py-2">
+                            <div className="text-xs">{productEventLabel(row.event)}</div>
+                            <div className="font-mono text-[10px] text-muted-foreground">
+                              {row.event}
+                              {row.detail ? ` · ${row.detail}` : ''}
+                            </div>
                           </TableCell>
                           <TableCell className="py-2">
                             <PersonCell
@@ -941,7 +1368,7 @@ export default function PostHogAnalyticsPage() {
                             />
                           </TableCell>
                           <TableCell className="hidden max-w-[220px] truncate py-2 text-xs md:table-cell">
-                            {row.path || '—'}
+                            {row.screen || row.path || '—'}
                           </TableCell>
                           <TableCell className="py-2 pr-4 text-xs whitespace-nowrap text-muted-foreground">
                             {[row.device, row.browser, row.os]
@@ -1131,9 +1558,9 @@ export default function PostHogAnalyticsPage() {
                 )}
               </StudioPanel>
             </TabsContent>
-          </Tabs>
-        </>
-      ) : null}
+          </>
+        ) : null}
+      </Tabs>
     </div>
   );
 }

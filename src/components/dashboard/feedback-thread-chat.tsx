@@ -15,6 +15,7 @@ import {
   type FeedbackMessage,
   type FeedbackMessageRole,
 } from '@/supabase/database/queries';
+import { track } from '@/lib/analytics';
 
 type FeedbackThreadChatProps = {
   feedbackId: string;
@@ -151,6 +152,7 @@ export function FeedbackThreadChat({
       setMessages((prev) =>
         prev.some((m) => m.id === created.id) ? prev : [...prev, created],
       );
+      track('message_replied', { sender: senderRole });
     } catch (err) {
       console.error('[FEEDBACK CHAT] send failed', err);
       toast({

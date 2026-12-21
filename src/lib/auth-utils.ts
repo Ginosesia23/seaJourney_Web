@@ -1,6 +1,15 @@
 'use client';
 
 import { SupabaseClient } from '@supabase/supabase-js';
+import posthog from 'posthog-js';
+
+function clearAnalyticsIdentity() {
+  try {
+    posthog.reset();
+  } catch {
+    // Sign-out should still complete if analytics is unavailable.
+  }
+}
 
 /**
  * Signs out only this browser/tab session.
@@ -16,6 +25,7 @@ import { SupabaseClient } from '@supabase/supabase-js';
  */
 export async function signOutLocal(supabase: SupabaseClient): Promise<void> {
   const { error } = await supabase.auth.signOut({ scope: 'local' });
+  clearAnalyticsIdentity();
   if (error) {
     console.error('[AUTH] Local sign out failed:', error);
     // Best-effort fallback: still try to clear any residual storage so the
@@ -43,6 +53,7 @@ export async function signOutLocal(supabase: SupabaseClient): Promise<void> {
  */
 export async function signOutGlobal(supabase: SupabaseClient): Promise<void> {
   const { error } = await supabase.auth.signOut({ scope: 'global' });
+  clearAnalyticsIdentity();
   if (error) {
     console.error('[AUTH] Global sign out failed:', error);
     throw error;

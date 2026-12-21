@@ -1,43 +1,14 @@
 // app/payment-success/payment-success-client.tsx
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useSupabase, useUser } from '@/supabase';
-import { updateUserProfile } from '@/supabase/database/queries';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+import { useSupabase } from '@/supabase';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Loader2, CheckCircle, Sparkles } from 'lucide-react';
-import { useToast } from '@/hooks/use-toast';
 import LogoOnboarding from '@/components/logo-onboarding';
 import Link from 'next/link';
-
-type VerifyResponse =
-  | {
-      success: true;
-      status: 'success' | 'processing' | 'pending';
-      tier?: string;
-      productName?: string;
-      alreadyUpdated?: boolean;
-      updatedByWebhook?: boolean;
-      payment_status?: string | null;
-      session_status?: string | null;
-      warning?: string;
-    }
-  | {
-      success: false;
-      status?: 'error';
-      error?: string;
-      errorMessage?: string;
-      payment_status?: string | null;
-      session_status?: string | null;
-    };
 
 export default function PaymentSuccessClient() {
   const [isVerifying, setIsVerifying] = useState(true);
@@ -46,225 +17,76 @@ export default function PaymentSuccessClient() {
 
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { supabase } = useSupabase();
-  const { user } = useUser();
-  const { toast } = useToast();
-
+  const { session, isUserLoading } = useSupabase();
   const sessionId = searchParams.get('session_id');
-
-  // Prevent double-running in React Strict Mode / rerenders
-  const startedRef = useRef(false);
+  const token = session?.access_token;
+  const userId = session?.user.id;
 
   useEffect(() => {
-    // If we already succeeded or already started, do nothing
-    if (isSuccess || startedRef.current) return;
-
-    const verifyWithPolling = async () => {
-      // Don’t fail instantly. Wait a bit for sessionId/user hydration.
-      const START_TIMEOUT_MS = 8000; // wait up to 8s for sessionId + user
-      const VERIFY_TIMEOUT_MS = 30000; // total time to poll verify/db
-      const POLL_INTERVAL_MS = 1200;
-
-      const startWait = Date.now();
-
-      setIsVerifying(true);
-      setError(null);
-
-      // Step 1: wait for sessionId and user to exist
-      while (Date.now() - startWait < START_TIMEOUT_MS) {
-        if (sessionId && user?.id) break;
-        await new Promise((r) => setTimeout(r, 150));
-      }
-
-      if (!sessionId) {
-        setIsVerifying(false);
-        setError('Missing session_id in return URL from Stripe.');
-        toast({
-          title: 'Error',
-          description: 'Missing session_id in return URL from Stripe.',
-          variant: 'destructive',
-        });
-        return;
-      }
-
-      if (!user?.id) {
-        setIsVerifying(false);
-        setError('Please log in to verify your payment.');
-        toast({
-          title: 'Login required',
-          description: 'Please log in to verify your payment.',
-          variant: 'destructive',
-        });
-        return;
-      }
-
-      // Mark started only after we have the required inputs
-      startedRef.current = true;
-
-      // Step 2: poll verification endpoint (and DB fallback)
-      const verifyStart = Date.now();
-      let lastProcessingToastAt = 0;
-
-      while (Date.now() - verifyStart < VERIFY_TIMEOUT_MS) {
-        try {
-          const res = await fetch(
-            `/api/stripe/verify-checkout-session?session_id=${encodeURIComponent(
-              sessionId,
-            )}`,
-            {
-              method: 'GET',
-              cache: 'no-store',
-            },
-          );
-
-          let result: VerifyResponse | null = null;
-          try {
-            result = (await res.json()) as VerifyResponse;
-          } catch {
-            // ignore parse errors, treat as transient
-            result = null;
-          }
-
-          console.log('[CLIENT] Verification response:', {
-            ok: res.ok,
-            status: res.status,
-            result,
-          });
-
-          // If Stripe verify says success
-          if (result && result.success) {
-            const status = result.status || 'success';
-            const tier = result.tier ?? 'premium';
-            const productName = result.productName;
-            const alreadyUpdated =
-              !!result.alreadyUpdated || !!result.updatedByWebhook;
-
-            // If verified + DB is ready (success), finish
-            if (status === 'success') {
-              // Optional client-side update (only if webhook didn’t already do it)
-              if (!alreadyUpdated) {
-                try {
-                  await updateUserProfile(supabase, user.id, {
-                    subscriptionStatus: 'active',
-                    subscriptionTier: tier,
-                    email: user.email,
-                  });
-                } catch (e: any) {
-                  console.warn(
-                    '[CLIENT] Client update failed (continuing):',
-                    e?.message,
-                  );
-                }
-              }
-
-              // Ensure vessel accounts have their active_vessel_id set
-              try {
-                const ensureVesselResponse = await fetch('/api/users/ensure-vessel-active', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ userId: user.id }),
-                });
-                
-                if (ensureVesselResponse.ok) {
-                  const result = await ensureVesselResponse.json();
-                  if (result.success && result.active_vessel_id) {
-                    console.log('[CLIENT] ✅ Ensured vessel account has active_vessel_id:', result.active_vessel_id);
-                  }
-                } else {
-                  console.warn('[CLIENT] Failed to ensure vessel active (non-critical):', await ensureVesselResponse.text());
-                }
-              } catch (e: any) {
-                console.warn('[CLIENT] Error ensuring vessel active (non-critical):', e?.message);
-              }
-
-              setIsSuccess(true);
-              setIsVerifying(false);
-
-              toast({
-                title: 'Payment Successful!',
-                description: `Your ${
-                  productName || tier
-                } subscription has been activated. Welcome to SeaJourney!`,
-              });
-
-              setTimeout(() => {
-                router.push('/dashboard');
-              }, 1500);
-
-              return;
-            }
-
-            // Otherwise, "processing/pending" is normal → keep polling
-            const now = Date.now();
-            if (now - lastProcessingToastAt > 5000) {
-              lastProcessingToastAt = now;
-              toast({
-                title: 'Finalising your subscription…',
-                description:
-                  result.warning ||
-                  `We’ve confirmed payment. Activating your ${
-                    productName || tier
-                  } plan…`,
-              });
-            }
-
-            await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-            continue;
-          }
-
-          // If verify endpoint isn't ok or returns failure, do a DB check.
-          // This handles webhook timing + any transient API failures.
-          try {
-            const { data: userProfile, error: dbErr } = await supabase
-              .from('users')
-              .select('subscription_status, subscription_tier')
-              .eq('id', user.id)
-              .maybeSingle();
-
-            if (!dbErr && userProfile?.subscription_status === 'active') {
-              setIsSuccess(true);
-              setIsVerifying(false);
-
-              toast({
-                title: 'Payment Successful!',
-                description:
-                  'Your subscription is active. Redirecting to your dashboard…',
-              });
-
-              setTimeout(() => {
-                router.push('/dashboard');
-              }, 1500);
-
-              return;
-            }
-          } catch (dbError) {
-            console.warn('[CLIENT] DB check failed (continuing):', dbError);
-          }
-
-          // Not active yet → keep polling quietly
-          await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-        } catch (err) {
-          console.warn('[CLIENT] Verification request failed (retrying):', err);
-          await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-        }
-      }
-
-      // Step 3: timeout → show a helpful message, not a scary “failed”
+    if (isUserLoading) return;
+    setIsSuccess(false);
+    setError(null);
+    if (!sessionId || !token || !userId) {
       setIsVerifying(false);
       setError(
-        'We confirmed your checkout, but activation is taking longer than usual. Please refresh, or go to the dashboard — it should unlock shortly.',
+        !sessionId
+          ? 'Missing checkout reference.'
+          : 'Sign in with the account used for checkout, then reopen this page.',
       );
-      toast({
-        title: 'Still processing',
-        description:
-          'Activation is taking longer than usual. Try refreshing, or go to the dashboard.',
-        variant: 'destructive',
-      });
+      return;
+    }
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    const deadline = Date.now() + 30000;
+    setIsVerifying(true);
+
+    const verify = async () => {
+      try {
+        const res = await fetch('/api/stripe/verify-checkout-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify({ sessionId }),
+          signal,
+        });
+        const result = await res.json();
+        if (signal.aborted) return;
+        if (res.ok && result.success && result.status === 'success') {
+          setIsSuccess(true);
+          setIsVerifying(false);
+          void fetch('/api/users/ensure-vessel-active', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+            body: JSON.stringify({ userId }),
+          }).catch(() => console.warn('Unable to check active vessel.'));
+          timer = setTimeout(() => router.replace('/dashboard'), 1500);
+          return;
+        }
+        if (!res.ok && res.status < 500 && res.status !== 429) {
+          setError(result.error || 'Unable to verify this checkout.');
+          setIsVerifying(false);
+          return;
+        }
+      } catch {
+        if (signal.aborted) return;
+      }
+      if (Date.now() >= deadline) {
+        setError(
+          'We couldn’t confirm activation yet. Refresh this page to check again. You don’t need to pay again.',
+        );
+        setIsVerifying(false);
+        return;
+      }
+      timer = setTimeout(verify, 2500);
     };
 
-    verifyWithPolling();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, user?.id]);
+    void verify();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [sessionId, token, userId, isUserLoading, router]);
 
   if (isVerifying) {
     return (
@@ -276,9 +98,7 @@ export default function PaymentSuccessClient() {
           <CardContent className="pt-6">
             <div className="flex flex-col items-center justify-center space-y-4">
               <Loader2 className="h-12 w-12 animate-spin text-primary" />
-              <p className="text-center text-muted-foreground">
-                Finalising your subscription…
-              </p>
+              <p className="text-center text-muted-foreground">Finalising your subscription…</p>
             </div>
           </CardContent>
         </Card>
@@ -295,16 +115,18 @@ export default function PaymentSuccessClient() {
         <Card className="w-full max-w-md border-destructive/50 bg-black/20 backdrop-blur-sm">
           <CardHeader className="text-center">
             <CardTitle className="font-headline text-2xl text-destructive">
-              Subscription Still Processing
+              {!userId ? 'Sign in required' : 'Check your subscription'}
             </CardTitle>
             <CardDescription>{error}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <Button asChild variant="outline" className="w-full rounded-lg">
-              <Link href="/offers">Back to Offers</Link>
+              <Link href={userId ? '/dashboard' : '/login'}>
+                {userId ? 'Go to dashboard' : 'Sign in'}
+              </Link>
             </Button>
-            <Button asChild className="w-full rounded-lg">
-              <Link href="/dashboard">Go to Dashboard</Link>
+            <Button onClick={() => window.location.reload()} className="w-full rounded-lg">
+              Check again
             </Button>
           </CardContent>
         </Card>
@@ -329,18 +151,15 @@ export default function PaymentSuccessClient() {
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-green-500/20 mb-4">
                 <CheckCircle className="h-6 w-6 text-green-500" />
               </div>
-              <CardTitle className="font-headline text-2xl">
-                Payment Successful!
-              </CardTitle>
+              <CardTitle className="font-headline text-2xl">Payment Successful!</CardTitle>
               <CardDescription>
-                Your subscription has been activated. You now have full access
-                to SeaJourney.
+                Your subscription has been activated. You now have full access to SeaJourney.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="flex items-center justify-center gap-2 text-primary">
                 <Sparkles className="h-5 w-5" />
-                <p className="font-semibold">Welcome to SeaJourney Premium!</p>
+                <p className="font-semibold">Welcome to SeaJourney!</p>
               </div>
               <p className="text-sm text-center text-muted-foreground">
                 Redirecting you to your dashboard in a moment...

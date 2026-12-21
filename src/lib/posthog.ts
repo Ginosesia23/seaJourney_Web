@@ -1,3 +1,12 @@
+import {
+  PRODUCT_EVENTS,
+  PRODUCT_FUNNELS,
+  eventsForArea,
+  normalizeScreenName,
+  productEventSqlList,
+  type ProductEventArea,
+} from '@/lib/posthog-product-events';
+
 type HogQLQueryResponse = {
   results?: unknown[][];
   columns?: string[];
@@ -20,10 +29,47 @@ export type PostHogRecentEvent = {
   distinctId: string;
   email: string;
   path: string;
+  screen: string;
+  detail: string;
+  platform: string;
   browser: string;
   device: string;
   os: string;
   matchedUser: MatchedSeaJourneyUser | null;
+};
+
+export type PostHogProductEvent = {
+  event: string;
+  area: ProductEventArea | 'other';
+  count: number;
+  users: number;
+  countPrev: number;
+  usersPrev: number;
+};
+
+export type PostHogProductBreakdown = {
+  event: string;
+  detail: string;
+  count: number;
+  users: number;
+};
+
+export type PostHogNamedScreen = {
+  screen: string;
+  views: number;
+  users: number;
+};
+
+export type PostHogProductFunnel = {
+  id: string;
+  label: string;
+  description: string;
+  steps: Array<{
+    event: string;
+    users: number;
+    count: number;
+    fromFirst: number;
+  }>;
 };
 
 export type PostHogExceptionEvent = {
@@ -111,6 +157,20 @@ export type PostHogAnalytics = {
   dashboardPages: Array<{ path: string; views: number; users: number }>;
   topEvents: Array<{ event: string; count: number; users: number }>;
   customEvents: Array<{ event: string; count: number; users: number }>;
+  productEvents: PostHogProductEvent[];
+  productBreakdowns: PostHogProductBreakdown[];
+  namedScreens: PostHogNamedScreen[];
+  productFunnels: PostHogProductFunnel[];
+  productTrend: Array<{
+    day: string;
+    auth: number;
+    log: number;
+    records: number;
+    money: number;
+    support: number;
+  }>;
+  platforms: Array<{ platform: string; users: number; events: number }>;
+  productRecent: PostHogRecentEvent[];
   devices: Array<{ device: string; users: number; events: number }>;
   browsers: Array<{ browser: string; users: number; events: number }>;
   operatingSystems: Array<{ os: string; users: number; events: number }>;
@@ -284,6 +344,12 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
     countries,
     locations,
     locatedPeople,
+    productEventRows,
+    productBreakdownRows,
+    namedScreenRows,
+    productTrendRows,
+    platformRows,
+    productRecentRows,
   ] = await Promise.all([
     runHogQL(totalsSql(days, 0), `seajourney-admin-totals-${days}`),
     runHogQL(totalsSql(days, days), `seajourney-admin-totals-prev-${days}`),
@@ -372,7 +438,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           AND event NOT LIKE '$%'
         GROUP BY event
         ORDER BY count DESC
-        LIMIT 20
+        LIMIT 40
       `,
       `seajourney-admin-custom-events-${days}`,
     ),
@@ -458,6 +524,18 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           distinct_id,
           toString(person.properties.email) AS email,
           coalesce(nullIf(toString(properties.$pathname), ''), toString(properties.$current_url), '') AS path,
+          coalesce(nullIf(toString(properties.screen), ''), toString(properties.$screen_name), '') AS screen,
+          coalesce(
+            nullIf(toString(properties.reason), ''),
+            nullIf(toString(properties.plan), ''),
+            nullIf(toString(properties.state), ''),
+            nullIf(toString(properties.filter), ''),
+            nullIf(toString(properties.mode), ''),
+            nullIf(toString(properties.kind), ''),
+            nullIf(toString(properties.source), ''),
+            ''
+          ) AS detail,
+          coalesce(nullIf(toString(properties.$lib), ''), '') AS platform,
           toString(properties.$browser) AS browser,
           toString(properties.$device_type) AS device,
           toString(properties.$os) AS os
@@ -595,6 +673,133 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
       `,
       `seajourney-admin-located-people-${days}`,
     ),
+    runHogQLSafe(
+      `
+        SELECT
+          event,
+          countIf(timestamp >= now() - interval ${days} day) AS count,
+          uniqIf(person_id, timestamp >= now() - interval ${days} day) AS users,
+          countIf(timestamp < now() - interval ${days} day) AS count_prev,
+          uniqIf(person_id, timestamp < now() - interval ${days} day) AS users_prev
+        FROM events
+        WHERE timestamp >= now() - interval ${days * 2} day ${PROD_TRAFFIC}
+          AND event IN (${productEventSqlList()})
+        GROUP BY event
+      `,
+      `seajourney-admin-product-events-${days}`,
+    ),
+    runHogQLSafe(
+      `
+        SELECT
+          event,
+          multiIf(
+            event = 'signup_failed', concat(coalesce(nullIf(toString(properties.account), ''), 'account'), ' · ', coalesce(nullIf(toString(properties.reason), ''), 'other')),
+            event = 'login_failed', coalesce(nullIf(toString(properties.reason), ''), 'other'),
+            event = 'auth_mode_changed', coalesce(nullIf(toString(properties.mode), ''), 'unknown'),
+            event = 'state_changed', coalesce(nullIf(toString(properties.state), ''), 'unknown'),
+            event = 'vessels_tab_switched', coalesce(nullIf(toString(properties.tab), ''), 'unknown'),
+            event = 'subscription_upgrade_tapped', coalesce(nullIf(toString(properties.plan), ''), 'unknown'),
+            event = 'records_filter_changed', concat(coalesce(nullIf(toString(properties.area), ''), 'records'), ' · ', coalesce(nullIf(toString(properties.filter), ''), 'all')),
+            event = 'testimonial_coverage_filtered', coalesce(nullIf(toString(properties.filter), ''), 'all'),
+            event = 'document_opened', coalesce(nullIf(toString(properties.kind), ''), 'document'),
+            event = 'passage_started', coalesce(nullIf(toString(properties.source), ''), 'unknown'),
+            event = 'watch_logged', coalesce(nullIf(toString(properties.method), ''), 'unknown'),
+            event = 'support_ticket_submitted', coalesce(nullIf(toString(properties.type), ''), 'other'),
+            '(none)'
+          ) AS detail,
+          count() AS count,
+          uniq(person_id) AS users
+        FROM events
+        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+          AND event IN (${productEventSqlList()})
+        GROUP BY event, detail
+        ORDER BY count DESC
+        LIMIT 80
+      `,
+      `seajourney-admin-product-breakdowns-${days}`,
+    ),
+    runHogQLSafe(
+      `
+        SELECT
+          coalesce(
+            nullIf(toString(properties.screen), ''),
+            nullIf(toString(properties.$screen_name), ''),
+            nullIf(toString(properties.$pathname), ''),
+            '(unknown)'
+          ) AS screen,
+          count() AS views,
+          uniq(person_id) AS users
+        FROM events
+        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+          AND event = 'page_opened'
+        GROUP BY screen
+        ORDER BY views DESC
+        LIMIT 25
+      `,
+      `seajourney-admin-named-screens-${days}`,
+    ),
+    runHogQLSafe(
+      `
+        SELECT
+          toDate(timestamp) AS day,
+          countIf(event IN (${eventsForArea('auth').map((e) => `'${e}'`).join(', ')})) AS auth,
+          countIf(event IN (${eventsForArea('log').map((e) => `'${e}'`).join(', ')})) AS log,
+          countIf(event IN (${eventsForArea('records').map((e) => `'${e}'`).join(', ')})) AS records,
+          countIf(event IN (${eventsForArea('money').map((e) => `'${e}'`).join(', ')})) AS money,
+          countIf(event IN (${eventsForArea('support').map((e) => `'${e}'`).join(', ')})) AS support
+        FROM events
+        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+          AND event IN (${productEventSqlList()})
+        GROUP BY day
+        ORDER BY day ASC
+      `,
+      `seajourney-admin-product-trend-${days}`,
+    ),
+    runHogQLSafe(
+      `
+        SELECT
+          coalesce(nullIf(toString(properties.$lib), ''), 'unknown') AS platform,
+          uniq(person_id) AS users,
+          count() AS events
+        FROM events
+        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        GROUP BY platform
+        ORDER BY users DESC
+        LIMIT 8
+      `,
+      `seajourney-admin-platforms-${days}`,
+    ),
+    runHogQLSafe(
+      `
+        SELECT
+          timestamp,
+          event,
+          distinct_id,
+          toString(person.properties.email) AS email,
+          coalesce(nullIf(toString(properties.$pathname), ''), toString(properties.$current_url), '') AS path,
+          coalesce(nullIf(toString(properties.screen), ''), toString(properties.$screen_name), '') AS screen,
+          coalesce(
+            nullIf(toString(properties.reason), ''),
+            nullIf(toString(properties.plan), ''),
+            nullIf(toString(properties.state), ''),
+            nullIf(toString(properties.filter), ''),
+            nullIf(toString(properties.mode), ''),
+            nullIf(toString(properties.kind), ''),
+            nullIf(toString(properties.source), ''),
+            ''
+          ) AS detail,
+          coalesce(nullIf(toString(properties.$lib), ''), '') AS platform,
+          toString(properties.$browser) AS browser,
+          toString(properties.$device_type) AS device,
+          toString(properties.$os) AS os
+        FROM events
+        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+          AND event IN (${productEventSqlList()})
+        ORDER BY timestamp DESC
+        LIMIT 80
+      `,
+      `seajourney-admin-product-recent-${days}`,
+    ),
   ]);
 
   const cur = current[0] ?? {};
@@ -613,6 +818,57 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
       hour,
       events: row ? toNumber(row.events) : 0,
       users: row ? toNumber(row.users) : 0,
+    };
+  });
+
+  const mapRecent = (row: Record<string, unknown>) => ({
+    timestamp: toStringValue(row.timestamp),
+    event: toStringValue(row.event) || '(unknown)',
+    distinctId: toStringValue(row.distinct_id),
+    email: toStringValue(row.email),
+    path: toStringValue(row.path),
+    screen: normalizeScreenName(toStringValue(row.screen)),
+    detail: toStringValue(row.detail),
+    platform: toStringValue(row.platform),
+    browser: toStringValue(row.browser),
+    device: toStringValue(row.device),
+    os: toStringValue(row.os),
+    matchedUser: null,
+  });
+
+  const productByEvent = new Map(
+    productEventRows.map((row) => [toStringValue(row.event), row] as const),
+  );
+  const productEvents = PRODUCT_EVENTS.map((def) => {
+    const row = productByEvent.get(def.event);
+    return {
+      event: def.event,
+      area: def.area,
+      count: row ? toNumber(row.count) : 0,
+      users: row ? toNumber(row.users) : 0,
+      countPrev: row ? toNumber(row.count_prev) : 0,
+      usersPrev: row ? toNumber(row.users_prev) : 0,
+    };
+  });
+  const productFunnels = PRODUCT_FUNNELS.map((funnel) => {
+    const steps = funnel.steps.map((event) => {
+      const row = productEvents.find((item) => item.event === event);
+      return {
+        event,
+        users: row?.users ?? 0,
+        count: row?.count ?? 0,
+        fromFirst: 0,
+      };
+    });
+    const firstUsers = steps[0]?.users ?? 0;
+    return {
+      id: funnel.id,
+      label: funnel.label,
+      description: funnel.description,
+      steps: steps.map((step) => ({
+        ...step,
+        fromFirst: firstUsers > 0 ? Math.round((step.users / firstUsers) * 100) : 0,
+      })),
     };
   });
 
@@ -665,6 +921,41 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
       count: toNumber(row.count),
       users: toNumber(row.users),
     })),
+    productEvents,
+    productBreakdowns: productBreakdownRows.map((row) => ({
+      event: toStringValue(row.event) || '(unknown)',
+      detail: toStringValue(row.detail) || '(none)',
+      count: toNumber(row.count),
+      users: toNumber(row.users),
+    })),
+    namedScreens: Object.values(
+      namedScreenRows.reduce<Record<string, { screen: string; views: number; users: number }>>(
+        (acc, row) => {
+          const screen = normalizeScreenName(toStringValue(row.screen)) || '(unknown)';
+          const current = acc[screen] ?? { screen, views: 0, users: 0 };
+          current.views += toNumber(row.views);
+          current.users += toNumber(row.users);
+          acc[screen] = current;
+          return acc;
+        },
+        {},
+      ),
+    ).sort((a, b) => b.views - a.views),
+    productFunnels,
+    productTrend: productTrendRows.map((row) => ({
+      day: toStringValue(row.day).slice(0, 10),
+      auth: toNumber(row.auth),
+      log: toNumber(row.log),
+      records: toNumber(row.records),
+      money: toNumber(row.money),
+      support: toNumber(row.support),
+    })),
+    platforms: platformRows.map((row) => ({
+      platform: toStringValue(row.platform) || 'unknown',
+      users: toNumber(row.users),
+      events: toNumber(row.events),
+    })),
+    productRecent: productRecentRows.map(mapRecent),
     devices: devices.map((row) => ({
       device: toStringValue(row.device) || 'Unknown',
       users: toNumber(row.users),
@@ -690,17 +981,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
       users: toNumber(row.users),
       events: toNumber(row.events),
     })),
-    recentEvents: recentEvents.map((row) => ({
-      timestamp: toStringValue(row.timestamp),
-      event: toStringValue(row.event) || '(unknown)',
-      distinctId: toStringValue(row.distinct_id),
-      email: toStringValue(row.email),
-      path: toStringValue(row.path),
-      browser: toStringValue(row.browser),
-      device: toStringValue(row.device),
-      os: toStringValue(row.os),
-      matchedUser: null,
-    })),
+    recentEvents: recentEvents.map(mapRecent),
     people: people.map((row) => ({
       distinctId: toStringValue(row.distinct_id),
       seaJourneyUserId: toStringValue(row.seajourney_user_id),

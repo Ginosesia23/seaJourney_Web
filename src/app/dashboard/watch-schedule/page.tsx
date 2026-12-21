@@ -638,7 +638,7 @@ export default function WatchSchedulePage() {
       <div className="space-y-6 p-4 md:p-6">
         <PageHeader />
         <VesselPremiumFeatureGate
-          title="Available on Vessel Premium"
+          title="Available on SeaJourney Standard and Plus"
           featureLabel="Watch schedules"
           description="Build and assign bridge and deck watch rotas for your crew, then export proof PDFs for each member."
         />

@@ -15,7 +15,7 @@ import {
   type AutoBindSuggestion,
 } from '@/ai/auto-bind-flow';
 import { buildScanRowContexts } from '@/lib/build-scan-row-contexts';
-import { hasVesselPremiumPlusFeatures } from '@/supabase/database/subscription-helpers';
+import { hasVesselPlanFeatures } from '@/supabase/database/subscription-helpers';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -99,9 +99,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Only vessel managers and admins can scan documents' }, { status: 403 });
     }
 
-    if (requestingUser.role === 'vessel' && !hasVesselPremiumPlusFeatures(requestingUser)) {
+    if (requestingUser.role === 'vessel' && !hasVesselPlanFeatures(requestingUser)) {
       return NextResponse.json(
-        { error: 'Form Builder requires Vessel Premium, Professional, or Fleet' },
+        { error: 'Form Builder requires a SeaJourney Standard or Plus vessel plan' },
         { status: 402 },
       );
     }

@@ -91,6 +91,7 @@ async function attachMatchedUsers(data: PostHogAnalytics): Promise<PostHogAnalyt
   };
 
   data.recentEvents.forEach((row) => collect(row.distinctId, row.email));
+  (data.productRecent ?? []).forEach((row) => collect(row.distinctId, row.email));
   data.people.forEach((row) => {
     collect(row.distinctId, row.email);
     collect(row.seaJourneyUserId);
@@ -135,6 +136,10 @@ async function attachMatchedUsers(data: PostHogAnalytics): Promise<PostHogAnalyt
   return {
     ...data,
     recentEvents: data.recentEvents.map((row) => ({
+      ...row,
+      matchedUser: resolve(row.distinctId, row.email),
+    })),
+    productRecent: (data.productRecent ?? []).map((row) => ({
       ...row,
       matchedUser: resolve(row.distinctId, row.email),
     })),

@@ -26,6 +26,7 @@ import { useCollection, useDoc } from '@/supabase/database';
 import { getVesselAssignments } from '@/supabase/database/queries';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { track } from '@/lib/analytics';
 import type { Vessel, UserProfile, VesselAssignment } from '@/lib/types';
 import { hasActiveSubscription } from '@/supabase/database/subscription-helpers';
 import { isLinkedVesselWatchViewer, isVesselLinkedFeatureGranted } from '@/lib/vessel-linked-features';
@@ -606,6 +607,10 @@ export default function BridgeWatchLogPage() {
         });
 
       if (error) throw error;
+      const roundedHours = Math.round(hours * 10) / 10;
+      track('watch_logged', { method: data.method, hours: roundedHours });
+      track('bridge_watch_started', { source: 'logged' });
+      track('bridge_watch_ended', { source: 'logged', hours: roundedHours });
 
       const successMessage = data.method === 'hours'
         ? `Successfully logged ${hours.toFixed(1)} hours of watch for ${format(watchStart, 'MMM d, yyyy')}.`

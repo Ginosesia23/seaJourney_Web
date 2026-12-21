@@ -578,7 +578,7 @@ async function sendBillingHtmlEmail(args: {
   }
 }
 
-/** Personal plan paused while assigned to a Vessel Professional / Fleet vessel. */
+/** Personal plan paused after opt-in while covered by SeaJourney Plus. */
 export async function sendPersonalPlanPausedForVesselEmail(args: {
   toEmail: string;
   firstName?: string | null;
@@ -597,17 +597,17 @@ export async function sendPersonalPlanPausedForVesselEmail(args: {
       introHtml: `
               <p style="margin:0 0 10px;">${greeting}</p>
               <p style="margin:0 0 10px;">
-                You have been assigned to <strong>${args.vesselName}</strong>, which is on a Vessel Professional plan.
-                While you are working on that vessel you use the vessel&apos;s SeaJourney access, so your personal
+                You have been assigned to <strong>${args.vesselName}</strong>, which is on SeaJourney Plus.
+                While you are covered you get all app features from the vessel, so your personal
                 <strong>${planName}</strong> plan has been paused and you will not be billed for it.
               </p>
               <p style="margin:0 0 10px;">
-                When you are no longer assigned to a vessel on that plan, your ${planName} subscription will resume automatically.
+                When you are signed off this vessel, your ${planName} plan will resume on your next billing cycle.
               </p>`,
       rows: [
         { label: "Paused plan:", value: planName },
         { label: "Vessel:", value: args.vesselName },
-        { label: "Access now:", value: "Vessel plan (Crew Limited)" },
+        { label: "Access now:", value: "SeaJourney Plus (all app features)" },
       ],
     }),
   });
@@ -624,18 +624,18 @@ export async function sendPersonalPlanResumedAfterVesselEmail(args: {
   const greeting = args.firstName?.trim() ? `Hi ${args.firstName.trim()},` : "Hi,";
   const vesselLine = args.vesselName
     ? `You are no longer assigned to <strong>${args.vesselName}</strong>.`
-    : "You are no longer assigned to a vessel on a Vessel Professional plan.";
+    : "You are no longer assigned to a SeaJourney Plus vessel.";
   return sendBillingHtmlEmail({
     toEmail: args.toEmail,
     logLabel: "personal-plan-resumed",
-    subject: "Your SeaJourney plan will resume now that you are no longer assigned to a vessel",
+    subject: "Your SeaJourney plan will resume on your next billing cycle",
     html: billingEmailShell({
       eyebrow: "Personal plan resuming",
-      title: "Personal plan resuming",
+      title: "Personal plan will resume",
       introHtml: `
               <p style="margin:0 0 10px;">${greeting}</p>
               <p style="margin:0 0 10px;">
-                ${vesselLine} Your personal <strong>${planName}</strong> plan will resume now, including billing if you have a paid subscription.
+                ${vesselLine} Your personal <strong>${planName}</strong> plan will resume on your next billing cycle.
               </p>
               <p style="margin:0 0 10px;">
                 You can review or change your plan any time from the subscription page.
@@ -644,6 +644,97 @@ export async function sendPersonalPlanResumedAfterVesselEmail(args: {
         { label: "Resumed plan:", value: planName },
         { label: "Status:", value: "Active" },
       ],
+    }),
+  });
+}
+
+function formatBillingDate(value: string | null | undefined): string {
+  if (!value) return "the next renewal";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "the next renewal";
+  return date.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
+function formatGbp(amount: number | null | undefined): string | null {
+  if (amount == null || Number.isNaN(amount)) return null;
+  return `£${amount.toFixed(2)}`;
+}
+
+/** Vessel Premium is moving onto SeaJourney Plus at the next billing date. */
+export async function sendPremiumToPlusMigrationEmail(args: {
+  toEmail: string;
+  firstName?: string | null;
+  effectiveDate: string;
+  complimentary?: boolean;
+  currentAmountGbp?: number | null;
+  nextAmountGbp?: number | null;
+  interval?: "month" | "year" | null;
+  seatEffectiveDate?: string | null;
+}) {
+  const greeting = args.firstName?.trim() ? `Hi ${args.firstName.trim()},` : "Hi,";
+  const changeDate = formatBillingDate(args.effectiveDate);
+  const currentAmount = formatGbp(args.currentAmountGbp);
+  const nextAmount = formatGbp(args.nextAmountGbp);
+  const intervalLabel = args.interval === "year" ? "year" : "month";
+  const priceLine =
+    currentAmount && nextAmount
+      ? `Your plan price will change from <strong>${currentAmount}</strong> to <strong>${nextAmount}</strong> per ${intervalLabel}.`
+      : "The SeaJourney Plus price will apply from that renewal.";
+  const seatLine = args.seatEffectiveDate
+    ? `<p style="margin:0 0 10px;">Crew seat charges will move to the SeaJourney Plus seat price from ${formatBillingDate(args.seatEffectiveDate)}.</p>`
+    : `<p style="margin:0 0 10px;">Any crew seats on this account will also move to the SeaJourney Plus seat price at that renewal.</p>`;
+
+  return sendBillingHtmlEmail({
+    toEmail: args.toEmail,
+    logLabel: "premium-to-plus-migration",
+    subject: args.complimentary
+      ? "Your vessel plan is now SeaJourney Plus"
+      : "Your Vessel Premium plan will change to SeaJourney Plus next month",
+    html: billingEmailShell({
+      eyebrow: "Plan update",
+      title: args.complimentary
+        ? "Your plan is now SeaJourney Plus"
+        : "Your subscription will change next month",
+      introHtml: args.complimentary
+        ? `
+              <p style="margin:0 0 10px;">${greeting}</p>
+              <p style="margin:0 0 10px;">
+                Vessel Premium has been replaced by <strong>SeaJourney Plus</strong>.
+                Your complimentary vessel plan has been updated to SeaJourney Plus.
+                Access stays the same, and there is no new charge for this change.
+              </p>`
+        : `
+              <p style="margin:0 0 10px;">${greeting}</p>
+              <p style="margin:0 0 10px;">
+                Vessel Premium has been replaced by <strong>SeaJourney Plus</strong>.
+                Your current Vessel Premium subscription stays in place until your next renewal.
+              </p>
+              <p style="margin:0 0 10px;">
+                On <strong>${changeDate}</strong>, your subscription will change to SeaJourney Plus.
+                ${priceLine}
+              </p>
+              ${seatLine}
+              <p style="margin:0 0 10px;">
+                You can review the upcoming change any time from the subscription page.
+              </p>`,
+      rows: args.complimentary
+        ? [
+            { label: "Previous plan:", value: "Vessel Premium" },
+            { label: "New plan:", value: "SeaJourney Plus" },
+            { label: "Effective:", value: "Now" },
+          ]
+        : [
+            { label: "Current plan:", value: "Vessel Premium" },
+            { label: "New plan:", value: "SeaJourney Plus" },
+            { label: "Change date:", value: changeDate },
+            ...(nextAmount
+              ? [{ label: "New plan price:", value: `${nextAmount} / ${intervalLabel}` }]
+              : []),
+          ],
     }),
   });
 }

@@ -2189,7 +2189,7 @@ export default function DocumentsGeneratorPage() {
             />
           ) : (
             <VesselPremiumFeatureGate
-              title="Available on Vessel Premium"
+              title="Available on SeaJourney Standard and Plus"
               featureLabel="Form Builder"
               description="Scan MCA and company forms, auto-detect fields, and save reusable templates for your vessel."
             />

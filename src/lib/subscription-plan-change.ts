@@ -2,6 +2,8 @@ import { stripe } from '@/lib/stripe';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { sendSubscriptionEmail } from '@/lib/subscription-emails';
 import type Stripe from 'stripe';
+import { seatTierForVesselTier } from '@/lib/vessel-plans';
+import { findVesselSeatPriceId } from '@/lib/vessel-seats';
 
 function tierFromPrice(price: Stripe.Price): string {
   return ((price.metadata?.tier || '').toString().toLowerCase().trim() || 'standard');
@@ -43,18 +45,27 @@ async function scheduleDowngradeAtPeriodEnd(subscriptionId: string, newPriceId: 
     throw new Error('Schedule has no phases; cannot schedule downgrade.');
   }
 
+  const currentPhaseItems = (currentPhase.items || []).map((it) => ({
+    price: typeof it.price === 'string' ? it.price : (it.price as { id: string }).id,
+    quantity: it.quantity ?? 1,
+  }));
+
+  // Keep non-base (seat) items; only replace the first/base plan price.
+  const currentBasePriceId =
+    typeof currentPhase.items?.[0]?.price === 'string'
+      ? currentPhase.items[0].price
+      : (currentPhase.items?.[0]?.price as { id?: string } | undefined)?.id;
+  const addonItems = currentPhaseItems.filter((it) => it.price !== currentBasePriceId);
+
   const phases: Stripe.SubscriptionScheduleUpdateParams.Phase[] = [
     {
       start_date: currentPhase.start_date,
       end_date: currentPeriodEnd,
-      items: (currentPhase.items || []).map((it) => ({
-        price: typeof it.price === 'string' ? it.price : it.price.id,
-        quantity: it.quantity ?? 1,
-      })),
+      items: currentPhaseItems,
     },
     {
       start_date: currentPeriodEnd,
-      items: [{ price: newPriceId, quantity: 1 }],
+      items: [{ price: newPriceId, quantity: 1 }, ...addonItems],
     },
   ];
 
@@ -66,12 +77,17 @@ async function scheduleDowngradeAtPeriodEnd(subscriptionId: string, newPriceId: 
   return { schedule: updated, effectiveAt: currentPeriodEnd, scheduleId };
 }
 
+function isSeatPrice(price: Stripe.Price): boolean {
+  const tier = ((price.metadata as { tier?: string })?.tier || '').toLowerCase();
+  return tier.endsWith('_seat');
+}
+
 function pickPlanItem(
   sub: Stripe.Subscription,
   crewProductId: string,
   vesselProductId: string,
 ) {
-  const items = sub.items.data;
+  const items = sub.items.data.filter((it) => !isSeatPrice(it.price as Stripe.Price));
 
   const byProduct = items.find((it) => {
     const price = it.price as Stripe.Price;
@@ -251,8 +267,30 @@ export async function executeSubscriptionPlanChange(params: {
     await stripe.subscriptionSchedules.release(currentSub.schedule as string);
   }
 
+  const itemUpdates: Stripe.SubscriptionUpdateParams.Item[] = [
+    { id: currentItem.id, price: priceId },
+  ];
+
+  // When switching vessel base tiers, swap the matching seat price and keep quantity.
+  if (newIsVessel) {
+    const nextSeatMeta = seatTierForVesselTier(targetTier);
+    const seatItem = currentSub.items.data.find((it) =>
+      isSeatPrice(it.price as Stripe.Price),
+    );
+    if (nextSeatMeta && seatItem) {
+      const nextSeatPriceId = await findVesselSeatPriceId(nextSeatMeta);
+      if (nextSeatPriceId) {
+        itemUpdates.push({
+          id: seatItem.id,
+          price: nextSeatPriceId,
+          quantity: Math.max(0, seatItem.quantity ?? 0) || undefined,
+        });
+      }
+    }
+  }
+
   const updated = await stripe.subscriptions.update(subscriptionId, {
-    items: [{ id: currentItem.id, price: priceId }],
+    items: itemUpdates,
     proration_behavior: 'create_prorations',
     payment_behavior: 'pending_if_incomplete',
     expand: ['latest_invoice.payment_intent'],

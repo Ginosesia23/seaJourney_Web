@@ -18,6 +18,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useSupabase, useUser } from '@/supabase';
 import { Loader2, LogIn, ShieldCheck, Sparkles, Users } from 'lucide-react';
 import { getUserProfile, updateUserProfile } from '@/supabase/database/queries';
+import { hasDashboardAccess } from '@/supabase/database/subscription-helpers';
 import {
   WkAuthShell,
   WkAsideHero,
@@ -25,6 +26,7 @@ import {
   wkInputCls,
   wkLabelCls,
 } from '@/components/wk/wk-auth-shell';
+import { authFailureReason, track } from '@/lib/analytics';
 
 const loginSchema = z.object({
   email: z.string().email({ message: 'Please enter a valid email address.' }),
@@ -72,7 +74,16 @@ export default function LoginPage() {
         router.push('/dashboard/crew');
       } else if (userProfile.role === 'admin') {
         router.push('/dashboard');
-      } else if (userProfile.subscriptionStatus === 'active') {
+      } else if (hasDashboardAccess(userProfile)) {
+        router.push('/dashboard');
+      } else if (
+        userProfile.role === 'crew' ||
+        userProfile.role === 'captain' ||
+        !userProfile.subscriptionTier ||
+        userProfile.subscriptionTier === 'free'
+      ) {
+        // Free crew may still be covered by a vessel plan; the dashboard
+        // layout checks that before sending unattached Crew Free to /offers.
         router.push('/dashboard');
       } else {
         router.push('/offers');
@@ -92,6 +103,12 @@ export default function LoginPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- redirect when auth identity settles
   }, [user, isUserLoading]);
 
+  useEffect(() => {
+    if (isCheckingUser) return;
+    track('login_viewed');
+    track('auth_mode_changed', { mode: 'login' });
+  }, [isCheckingUser]);
+
   const handleLogin = async (data: LoginFormValues) => {
     setIsLoading(true);
     try {
@@ -101,6 +118,7 @@ export default function LoginPage() {
       });
 
       if (error) {
+        track('login_failed', { reason: authFailureReason(error.message) });
         if (error.message.includes('Invalid login credentials')) {
           toast({
             title: 'Login Failed',
@@ -173,6 +191,7 @@ export default function LoginPage() {
       }
     } catch (error: any) {
       console.error('Login failed:', error);
+      track('login_failed', { reason: authFailureReason(error?.message) });
       toast({
         title: 'Login Failed',
         description:

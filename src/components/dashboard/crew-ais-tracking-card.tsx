@@ -274,10 +274,10 @@ export function CrewAisTrackingCard({
   if (!eligible) {
     return (
       <VesselPremiumFeatureGate
-        title="Available on Crew Premium & Professional"
+        title="Available on Crew Paid"
         featureLabel="Live AIS tracking"
         description="Auto-set your daily state from live AIS on your active vessel."
-        plansLabel="Crew Premium and Crew Professional"
+        plansLabel="Crew Paid"
       />
     );
   }

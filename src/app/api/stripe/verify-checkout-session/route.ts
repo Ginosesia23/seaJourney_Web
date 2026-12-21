@@ -1,5 +1,6 @@
 // app/api/stripe/verify-checkout-session/route.ts
 import { NextRequest, NextResponse } from 'next/server';
+import { reconcileTestVesselCheckout } from '@/lib/reconcile-test-vessel-checkout';
 import { stripe } from '@/lib/stripe';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 
@@ -17,20 +18,13 @@ function jsonNoStore(data: any, init?: ResponseInit) {
   });
 }
 
-async function sleep(ms: number) {
-  await new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export async function GET(req: NextRequest) {
   try {
     const url = new URL(req.url);
 
     // Stripe success_url should pass:
     // /payment-success?session_id={CHECKOUT_SESSION_ID}
-    const sessionId =
-      url.searchParams.get('session_id') ||
-      url.searchParams.get('sessionId') ||
-      '';
+    const sessionId = url.searchParams.get('session_id') || url.searchParams.get('sessionId') || '';
 
     if (!sessionId || typeof sessionId !== 'string') {
       return jsonNoStore(
@@ -43,156 +37,56 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    console.log('[VERIFY] Received verification request (GET)');
-    console.log('[VERIFY] Retrieving Stripe session:', sessionId);
+    const token = req.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
+    const auth = token ? await supabaseAdmin.auth.getUser(token) : null;
+    const userId = auth?.data.user?.id;
+    if (!userId) {
+      return jsonNoStore(
+        { success: false, error: 'Please sign in to verify your checkout.' },
+        { status: 401 },
+      );
+    }
 
     const session = await stripe.checkout.sessions.retrieve(sessionId, {
       expand: ['subscription', 'customer'],
     });
-
-    const subscriptionId =
-      typeof session.subscription === 'string'
-        ? session.subscription
-        : (session.subscription as any)?.id || null;
-
-    const customerId =
-      typeof session.customer === 'string'
-        ? session.customer
-        : (session.customer as any)?.id || null;
-
-    const meta = session.metadata || {};
-    const userId = (meta.userId as string | undefined) || undefined;
-    const tier = ((meta.tier || 'standard') as string).toLowerCase();
-
-    console.log('[VERIFY] Stripe session retrieved:', {
-      id: session.id,
-      status: session.status,
-      payment_status: session.payment_status,
-      mode: session.mode,
-      metadata: session.metadata,
-      subscriptionId,
-      customerId,
-    });
-
-    /**
-     * ✅ Key change:
-     * For Checkout, treat `session.status === "complete"` as the primary indicator.
-     * The DB/webhook update may lag slightly; that's not a failure.
-     */
-    const checkoutComplete = session.status === 'complete';
-
-    if (!checkoutComplete) {
-      // This is a real "not completed" case
-      console.warn('[VERIFY] Checkout not complete yet:', {
-        status: session.status,
-        payment_status: session.payment_status,
-        subscription_status:
-          typeof session.subscription === 'object'
-            ? (session.subscription as any)?.status
-            : 'N/A',
-      });
-
+    if (session.metadata?.userId !== userId) {
       return jsonNoStore(
-        {
-          success: false,
-          status: 'error',
-          error: 'Checkout not complete',
-          session_status: session.status,
-          payment_status: session.payment_status,
-        },
-        { status: 400 },
+        { success: false, error: 'Sign in with the account used for checkout.' },
+        { status: 403 },
       );
     }
-
-    // If you don't have a userId in metadata, Stripe is verified but you can't map it.
-    // Still return success so UI can proceed (you can handle mapping elsewhere).
-    if (!userId) {
-      console.warn('[VERIFY] No userId in session.metadata; cannot update DB');
-      return jsonNoStore({
-        success: true,
-        status: 'success',
-        tier,
-        subscriptionId,
-        customerId,
-        productName: meta.productName,
-        payment_status: session.payment_status,
-        session_status: session.status,
-        warning: 'Verified with Stripe but no userId in metadata (DB not updated).',
-      });
+    if (session.status !== 'complete') {
+      return jsonNoStore({ success: false, error: 'Checkout is not complete.' }, { status: 400 });
     }
 
-    /**
-     * ✅ Wait for webhook to update DB (source of truth),
-     * but if it doesn't happen quickly, we still return "processing"
-     * rather than "failed".
-     */
-    const MAX_RETRIES = 10; // ~10 seconds total
-    const RETRY_DELAY_MS = 1000;
-
-    let lastUserRow:
-      | {
-          subscription_tier: string | null;
-          subscription_status: string | null;
-          stripe_subscription_id: string | null;
-        }
-      | null = null;
-
-    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-      const { data: user, error } = await supabaseAdmin
-        .from('users')
-        .select('subscription_tier, subscription_status, stripe_subscription_id')
-        .eq('id', userId)
-        .maybeSingle();
-
-      if (error) {
-        console.warn('[VERIFY] DB check error (will keep trying):', error);
-      }
-
-      lastUserRow = user ?? lastUserRow;
-
-      const dbActive = user?.subscription_status === 'active';
-
-      if (dbActive) {
-        console.log('[VERIFY] ✅ Subscription active in DB (webhook likely finished).');
-        return jsonNoStore({
-          success: true,
-          status: 'success',
-          tier: user?.subscription_tier || tier,
-          subscriptionId: user?.stripe_subscription_id || subscriptionId,
-          customerId,
-          productName: meta.productName,
-          payment_status: session.payment_status,
-          session_status: session.status,
-          alreadyUpdated: true,
-        });
-      }
-
-      if (attempt < MAX_RETRIES) {
-        console.log(`[VERIFY] DB not active yet (attempt ${attempt}/${MAX_RETRIES})...`);
-        await sleep(RETRY_DELAY_MS);
-      }
+    let subscriptionId =
+      typeof session.subscription === 'string' ? session.subscription : session.subscription?.id;
+    if (session.mode === 'setup' && session.metadata.vesselAnnual === '1') {
+      const { completeVesselAnnualBilling } = await import('@/lib/vessel-annual-billing');
+      subscriptionId = (await completeVesselAnnualBilling(session)).subscriptionId;
+    } else if (process.env.NODE_ENV === 'development' && !session.livemode) {
+      await reconcileTestVesselCheckout(session, userId);
     }
 
-    /**
-     * ✅ If webhook is still processing after retries:
-     * Return "processing" (NOT failure). Your success page should keep polling
-     * or redirect after it sees the active status.
-     */
-    console.warn(
-      '[VERIFY] ⚠️ Stripe complete but DB not active yet after retries. Returning processing.',
-    );
-
+    // The client handles polling. A previous active plan cannot confirm this checkout.
+    const { data: profile, error } = await supabaseAdmin
+      .from('users')
+      .select('subscription_tier, subscription_status, stripe_subscription_id')
+      .eq('id', userId)
+      .single();
+    if (error) throw error;
+    const active =
+      subscriptionId &&
+      profile.stripe_subscription_id === subscriptionId &&
+      profile.subscription_status === 'active';
     return jsonNoStore({
       success: true,
-      status: 'processing',
-      tier: lastUserRow?.subscription_tier || tier,
-      subscriptionId: lastUserRow?.stripe_subscription_id || subscriptionId,
-      customerId,
-      productName: meta.productName,
-      payment_status: session.payment_status,
-      session_status: session.status,
-      warning:
-        'Stripe checkout is complete. Subscription activation is still processing. Please wait a moment or refresh.',
+      status: active ? 'success' : 'processing',
+      tier: active ? profile.subscription_tier : session.metadata.tier,
+      subscriptionId,
+      productName: session.metadata.productName,
+      alreadyUpdated: !!active,
     });
   } catch (err: any) {
     console.error('[VERIFY] ❌ Error verifying checkout session:', err);
@@ -200,7 +94,7 @@ export async function GET(req: NextRequest) {
       {
         success: false,
         status: 'error',
-        error: err?.message || 'Verification error',
+        error: 'Unable to verify checkout right now.',
       },
       { status: 500 },
     );

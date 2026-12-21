@@ -40,7 +40,7 @@ export function useFeatureFlags() {
   const { supabase } = useSupabase();
   const { user } = useUser();
   const { data: profile } = useDoc<UserProfile>('users', user?.id);
-  const { boost: vesselBoost, managerTier } = useCrewVesselFeatureBoost();
+  const { boost: vesselBoost, managerTier, assignedVesselId } = useCrewVesselFeatureBoost();
   const isAdmin =
     ((profile as { role?: string } | null)?.role || '').toLowerCase() ===
     'admin';
@@ -135,10 +135,10 @@ export function useFeatureFlags() {
         profile,
         def,
         tierAccess[key] ?? resolveFeatureTierAccess(def, null),
-        { boost: vesselBoost, managerTier },
+        { boost: vesselBoost, managerTier, assignedVesselId },
       );
     },
-    [isAdmin, profile, tierAccess, vesselBoost, managerTier],
+    [isAdmin, profile, tierAccess, vesselBoost, managerTier, assignedVesselId],
   );
 
   const isEnabled = useCallback(

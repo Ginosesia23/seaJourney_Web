@@ -4,7 +4,7 @@ import { canonicalizeVesselTier } from '@/supabase/database/subscription-helpers
 
 export function normalizeTier(raw: string | undefined | null): string {
   const t = (raw || '').toLowerCase().trim();
-  return t || 'standard';
+  return t || 'premium';
 }
 
 /**
@@ -13,7 +13,9 @@ export function normalizeTier(raw: string | undefined | null): string {
  * `expand: ['items.data.price.product']` so product IDs resolve for crew/vessel matching.
  */
 export function extractTierFromSubscription(sub: Stripe.Subscription): string {
-  const items = sub.items?.data ?? [];
+  const items = (sub.items?.data ?? []).filter(item =>
+    !(item.price?.metadata?.tier || item.price?.metadata?.price_tier || '').endsWith('_seat')
+  );
 
   const crewProductId = (process.env.STRIPE_SUBSCRIPTION_PRODUCT_ID || '').trim();
   const vesselProductId = (process.env.STRIPE_VESSEL_SUBSCRIPTION_PRODUCT_ID || '').trim();
@@ -71,6 +73,7 @@ export function mapStripeSubscriptionStatusToDb(
 export function pickCanonicalStripeSubscription(
   subs: Stripe.Subscription[],
 ): Stripe.Subscription | null {
+  subs = subs.filter(sub => sub.metadata?.vesselSeat !== '1');
   if (!subs.length) return null;
 
   const score = (sub: Stripe.Subscription): number => {

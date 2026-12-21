@@ -15,13 +15,13 @@
  */
 
 import Link from 'next/link';
-import { useEffect, useState, type ReactNode } from 'react';
-import { Menu, Moon, Sparkles, Sun, X } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Menu, X } from 'lucide-react';
 import Logo from '@/components/logo';
 import { cn } from '@/lib/utils';
 import { WkAuthNav } from '@/components/wk/wk-auth-nav';
 
-export type WkThemeMode = 'auto' | 'light' | 'dark';
+import { ThemeToggle } from './theme-toggle';
 
 const themeCss = `
 .wk {
@@ -69,48 +69,8 @@ const themeCss = `
   background-color: var(--wk-bg);
 }
 
-@media (prefers-color-scheme: dark) {
-  .wk:not([data-wk-force="light"]) {
-    --wk-bg:          #060b17;
-    --wk-bg-raised:  #0a1324;
-    --wk-bg-subtle:  #070d1c;
-    --wk-bg-deep:    #03070f;
-    --wk-card:        #0e1a2e;
-    --wk-card-alt:   #111f38;
 
-    --wk-text:        #e7eef9;
-    --wk-text-soft:  #a8b6ca;
-    --wk-text-muted: #6f8097;
-
-    --wk-line:        rgba(255, 255, 255, 0.08);
-    --wk-line-strong: rgba(255, 255, 255, 0.16);
-
-    --wk-accent:        #38bdf8;
-    --wk-accent-strong: #0ea5e9;
-    --wk-accent-soft:   rgba(56, 189, 248, 0.14);
-    --wk-accent-ring:   rgba(56, 189, 248, 0.35);
-
-    --wk-accent-2:      #2dd4bf;
-    --wk-accent-2-soft: rgba(45, 212, 191, 0.16);
-
-    --wk-bad:        #f87171;
-    --wk-bad-soft:   rgba(248, 113, 113, 0.14);
-    --wk-good:       #4ade80;
-    --wk-good-soft:  rgba(74, 222, 128, 0.14);
-    --wk-warn:       #fbbf24;
-    --wk-warn-soft:  rgba(251, 191, 36, 0.16);
-
-    --wk-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-    --wk-shadow-md: 0 10px 30px -12px rgba(0, 0, 0, 0.6);
-    --wk-shadow-lg: 0 30px 80px -40px rgba(0, 0, 0, 0.8);
-    --wk-glow:      0 20px 60px -20px rgba(129, 140, 248, 0.45);
-
-    --wk-btn-from: #38bdf8;
-    --wk-btn-to:   #818cf8;
-  }
-}
-
-.wk[data-wk-force="dark"] {
+html.dark .wk {
   --wk-bg:          #060b17;
   --wk-bg-raised:  #0a1324;
   --wk-bg-subtle:  #070d1c;
@@ -355,92 +315,31 @@ const themeCss = `
 `;
 
 // ---------------------------------------------------------------------------
-// Theme persistence + toggle
-// ---------------------------------------------------------------------------
-
-export function useWkThemeMode(): [WkThemeMode, (m: WkThemeMode) => void] {
-  const [mode, setMode] = useState<WkThemeMode>('auto');
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem('wk-theme-mode') as WkThemeMode | null;
-      if (saved === 'light' || saved === 'dark' || saved === 'auto') setMode(saved);
-    } catch {}
-  }, []);
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('wk-theme-mode', mode);
-    } catch {}
-  }, [mode]);
-  return [mode, setMode];
-}
-
-export function WkThemeToggle({
-  mode,
-  setMode,
-}: {
-  mode: WkThemeMode;
-  setMode: (m: WkThemeMode) => void;
-}) {
-  const cycle: Record<WkThemeMode, WkThemeMode> = {
-    auto: 'light',
-    light: 'dark',
-    dark: 'auto',
-  };
-  const label =
-    mode === 'auto' ? 'System theme' : mode === 'light' ? 'Light theme' : 'Dark theme';
-  const Icon = mode === 'dark' ? Moon : mode === 'light' ? Sun : Sparkles;
-  return (
-    <button
-      type="button"
-      onClick={() => setMode(cycle[mode])}
-      className="inline-flex h-9 w-9 items-center justify-center rounded-full"
-      style={{
-        color: 'var(--wk-text-soft)',
-        border: '1px solid var(--wk-line)',
-        backgroundColor: 'var(--wk-bg-raised)',
-      }}
-      title={`${label} · click to switch`}
-      aria-label={label}
-    >
-      <Icon className="h-4 w-4" />
-    </button>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Header
 // ---------------------------------------------------------------------------
 
-const NAV_LINKS: Array<{ href: string; label: string }> = [
-  { href: '/how-to-use', label: 'How it works' },
+const NAV_LINKS = [
+  { href: '/#how-it-works', label: 'How it works' },
+  { href: '/#mobile-app', label: 'Mobile' },
   { href: '/features', label: 'Features' },
-  { href: '/voyage-map', label: 'Voyage map' },
-  { href: '/for-vessels', label: 'For vessels' },
-  { href: '/request-demo', label: 'Request demo' },
-  { href: '/roadmap', label: 'Roadmap' },
-  { href: '/faq', label: 'FAQ' },
+  { href: '/for-vessels', label: 'Vessels' },
+  { href: '/#membership', label: 'Membership' },
+  { href: '/partners', label: 'Partners' },
 ];
 
-function WkPageHeader({
-  mode,
-  setMode,
-}: {
-  mode: WkThemeMode;
-  setMode: (m: WkThemeMode) => void;
-}) {
+export function WkPageHeader() {
   const [open, setOpen] = useState(false);
   return (
     <header
-      className="sticky top-0 z-40 backdrop-blur-xl"
+      className="wk-site-header sticky top-0 z-50"
       style={{
-        backgroundColor: 'color-mix(in srgb, var(--wk-bg) 80%, transparent)',
         borderBottom: '1px solid var(--wk-line)',
       }}
     >
       <div className="container mx-auto flex h-16 items-center justify-between px-4 sm:px-6 lg:px-8">
         <Logo className="!text-[color:var(--wk-text)]" />
 
-        <nav className="hidden items-center gap-7 md:flex">
+        <nav className="hidden items-center gap-8 lg:flex">
           {NAV_LINKS.map((l) => (
             <Link
               key={l.href}
@@ -454,13 +353,14 @@ function WkPageHeader({
         </nav>
 
         <div className="flex items-center gap-2">
-          <WkThemeToggle mode={mode} setMode={setMode} />
-          <WkAuthNav onNavigate={() => setOpen(false)} />
+          <ThemeToggle />
+          <WkAuthNav showStartFree={false} onNavigate={() => setOpen(false)} />
           <button
-            className="ml-1 inline-flex h-9 w-9 items-center justify-center rounded-md md:hidden"
+            className="ml-1 inline-flex h-9 w-9 items-center justify-center rounded-md lg:hidden"
             style={{ color: 'var(--wk-text)', border: '1px solid var(--wk-line)' }}
             onClick={() => setOpen((o) => !o)}
             aria-label="Toggle menu"
+            aria-expanded={open}
           >
             {open ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
@@ -468,7 +368,7 @@ function WkPageHeader({
       </div>
 
       {open && (
-        <div className="md:hidden" style={{ borderTop: '1px solid var(--wk-line)' }}>
+        <div className="lg:hidden" style={{ borderTop: '1px solid var(--wk-line)' }}>
           <div className="container mx-auto flex flex-col gap-1 px-4 py-3">
             {NAV_LINKS.map((l) => (
               <Link
@@ -526,12 +426,7 @@ function WkFooterCol({
 
 function WkPageFooter() {
   return (
-    <footer
-      style={{
-        backgroundColor: 'var(--wk-bg-raised)',
-        borderTop: '1px solid var(--wk-line)',
-      }}
-    >
+    <footer className="wk-dark-bar">
       <div className="container mx-auto px-4 py-14 sm:px-6 lg:px-8">
         <div className="flex flex-col justify-between gap-10 md:flex-row md:items-start">
           <div className="max-w-md">
@@ -728,16 +623,14 @@ export function WkPageShell({
   hideHeader,
   hideFooter,
 }: WkPageShellProps) {
-  const [mode, setMode] = useWkThemeMode();
   return (
     <>
       <style dangerouslySetInnerHTML={{ __html: themeCss }} />
       <div
         className="wk wk-page-canvas font-sans antialiased"
-        data-wk-force={mode === 'auto' ? undefined : mode}
       >
         <div className="flex min-h-screen flex-col">
-          {!hideHeader ? <WkPageHeader mode={mode} setMode={setMode} /> : null}
+          {!hideHeader ? <WkPageHeader /> : null}
           <main className={cn('flex-1', mainClassName)}>{children}</main>
           {!hideFooter ? <WkPageFooter /> : null}
         </div>

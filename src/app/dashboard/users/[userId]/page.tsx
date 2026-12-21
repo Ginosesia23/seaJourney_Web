@@ -221,7 +221,7 @@ export default function AdminUserDetailPage() {
     <div className="flex flex-col gap-6">
       {/* Page header — Supabase Studio style */}
       <div className="flex flex-col gap-4 border-b border-border pb-5">
-        <BackLink />
+        <BackLink role={role} />
 
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex min-w-0 items-start gap-3">
@@ -240,10 +240,14 @@ export default function AdminUserDetailPage() {
                 <span>Platform</span>
                 <span className="text-border">/</span>
                 <Link
-                  href="/dashboard/users"
+                  href={
+                    role === 'vessel'
+                      ? '/dashboard/vessel-subscriptions'
+                      : '/dashboard/crew-subscriptions'
+                  }
                   className="hover:text-foreground"
                 >
-                  Users
+                  {role === 'vessel' ? 'Vessel accounts' : 'Crew accounts'}
                 </Link>
                 <span className="text-border">/</span>
                 <span className="truncate text-foreground">{fullName}</span>
@@ -403,7 +407,10 @@ export default function AdminUserDetailPage() {
   );
 }
 
-function BackLink() {
+function BackLink({ role }: { role?: string }) {
+  const href =
+    role === 'vessel' ? '/dashboard/vessel-subscriptions' : '/dashboard/crew-subscriptions';
+  const label = role === 'vessel' ? 'Back to vessel accounts' : 'Back to accounts';
   return (
     <Button
       asChild
@@ -411,9 +418,9 @@ function BackLink() {
       size="sm"
       className="-ml-2 h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
     >
-      <Link href="/dashboard/users">
+      <Link href={href}>
         <ArrowLeft className="h-3.5 w-3.5" />
-        Back to user lookup
+        {label}
       </Link>
     </Button>
   );

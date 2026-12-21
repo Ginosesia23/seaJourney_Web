@@ -1643,7 +1643,8 @@ export default function DashboardPage() {
             { href: '/dashboard/crew', label: 'Crew', icon: Users },
             { href: '/dashboard/vessels', label: 'Vessels', icon: Ship },
             { href: '/dashboard/revenue', label: 'Revenue', icon: BarChart3 },
-            { href: '/dashboard/vessel-subscriptions', label: 'Subscriptions', icon: CreditCard },
+            { href: '/dashboard/crew-subscriptions', label: 'Crew accounts', icon: CreditCard },
+            { href: '/dashboard/vessel-subscriptions', label: 'Vessel accounts', icon: Ship },
           ]}
         />
 

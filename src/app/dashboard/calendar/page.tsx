@@ -18,6 +18,7 @@ import { getVesselStateLogs, getAllStateLogsForUser, updateStateLogsBatch, getVe
 import { isVesselLinkedAccount } from '@/supabase/database/subscription-helpers';
 import { useToast } from '@/hooks/use-toast';
 import type { UserProfile, Vessel, StateLog, DailyStatus, VesselAssignment, PassageLog } from '@/lib/types';
+import { track } from '@/lib/analytics';
 import { calculateStandbyDays } from '@/lib/standby-calculation';
 import { useCalendarColorStyle } from '@/components/calendar-color-style-provider';
 import { CALENDAR_DOW_LABELS, calendarChrome } from '@/lib/calendar-chrome';
@@ -1253,6 +1254,7 @@ export default function CalendarPage() {
       for (const [vesselId, logs] of logsByVessel.entries()) {
         await updateStateLogsBatch(supabase, user.id, vesselId, logs);
       }
+      track('state_changed', { state, source: 'calendar' });
 
       // When setting to Underway: ensure a passage exists for this range so it shows in Passage Logbook
       let passageCreated = false;
@@ -1281,6 +1283,7 @@ export default function CalendarPage() {
                 source: 'calendar',
               });
               passageCreated = true;
+              track('passage_started', { source: 'calendar' });
             }
           }
         } catch (passageErr) {

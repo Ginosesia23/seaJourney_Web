@@ -51,10 +51,14 @@ import {
   mapCrewRecordDocumentRow,
 } from '@/lib/crew-record-documents';
 import { downloadWithAuth } from '@/lib/applications/client';
-import { hasPaidDashboardAccess } from '@/supabase/database/subscription-helpers';
+import {
+  hasCrewRecordsAccess,
+  hasPaidDashboardAccess,
+} from '@/supabase/database/subscription-helpers';
 import { downloadVesselGeneratedTestimonialForCrew } from '@/lib/download-vessel-generated-testimonial-for-crew';
 import { downloadTestimonialPdfForCrewMember } from '@/lib/download-testimonial-pdf-for-crew';
 import { generateProofOfServicePDF, type TestimonialPDFFormat } from '@/lib/pdf-generator';
+import { track } from '@/lib/analytics';
 
 type ProofOfServiceRow = {
   id: string;
@@ -261,18 +265,19 @@ export function VesselDocumentsArchive({
   }, [userProfileRaw]);
 
   const isPaidEntitled = Boolean(userProfileRaw && hasPaidDashboardAccess(userProfileRaw));
+  const canUseCrewRecords = Boolean(userProfileRaw && hasCrewRecordsAccess(userProfileRaw));
   const isVesselArchiveViewer = forcePersonal
     ? false
     : isPaidEntitled && (userProfile?.role === 'vessel' || userProfile?.role === 'admin');
   const isPersonalDocsViewer = forcePersonal
-    ? isPaidEntitled
-    : isPaidEntitled && (userProfile?.role === 'crew' || userProfile?.role === 'captain');
+    ? canUseCrewRecords
+    : canUseCrewRecords && (userProfile?.role === 'crew' || userProfile?.role === 'captain');
   const canAccessPage = Boolean(isVesselArchiveViewer || isPersonalDocsViewer);
   const activeVesselId = userProfile?.activeVesselId;
 
   useEffect(() => {
     if (profileLoading || !userProfile || !userProfileRaw) return;
-    if (!hasPaidDashboardAccess(userProfileRaw)) {
+    if (!hasCrewRecordsAccess(userProfileRaw) && !hasPaidDashboardAccess(userProfileRaw)) {
       router.replace('/offers');
       return;
     }
@@ -726,6 +731,7 @@ export function VesselDocumentsArchive({
         session.access_token,
         'document',
       );
+      track('document_opened', { kind: 'record_file' });
     } catch (e) {
       toast({
         variant: 'destructive',
@@ -748,6 +754,7 @@ export function VesselDocumentsArchive({
       const raw = String(row.pdf_format || 'mca').toLowerCase();
       const fmt = (raw === 'seajourney' || raw === 'amsa' ? raw : 'mca') as TestimonialPDFFormat;
       await downloadVesselGeneratedTestimonialForCrew(supabase, row, crewProfile, fmt, 'download');
+      track('document_opened', { kind: 'vessel_testimonial' });
       toast({ title: 'Download started', description: 'Your PDF should download shortly.' });
     } catch (e) {
       console.error(e);
@@ -786,6 +793,7 @@ export function VesselDocumentsArchive({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      track('document_opened', { kind: 'proof_of_service' });
       toast({ title: 'Downloaded', description: 'Proof of Service PDF saved to your device.' });
     } catch (e) {
       console.error(e);
@@ -854,6 +862,7 @@ export function VesselDocumentsArchive({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      track('document_opened', { kind: 'stored_testimonial' });
       toast({ title: 'Downloaded', description: 'Approved testimonial PDF saved to your device.' });
     } catch (e) {
       console.error(e);
@@ -887,6 +896,7 @@ export function VesselDocumentsArchive({
         throw new Error('No testimonial to download.');
       }
       await downloadTestimonialPdfForCrewMember(supabase, testimonial, userProfile, user?.id, 'mca');
+      track('document_opened', { kind: 'testimonial_pdf' });
       toast({ title: 'Download started', description: 'Your PDF should download shortly.' });
     } catch (e) {
       console.error(e);
@@ -980,7 +990,12 @@ export function VesselDocumentsArchive({
             className="h-7 rounded-md border-border px-2 text-xs"
             asChild
           >
-            <a href={row.pdfUrl} target="_blank" rel="noopener noreferrer">
+            <a
+              href={row.pdfUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => track('document_opened', { kind: 'pdf_url' })}
+            >
               <Download className="h-3.5 w-3.5" />
               <span className="ml-1.5 hidden sm:inline">PDF</span>
             </a>
@@ -1432,7 +1447,12 @@ export function VesselDocumentsArchive({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setTypeFilter(tab.id)}
+                onClick={() => {
+                  if (typeFilter !== tab.id) {
+                    track('records_filter_changed', { filter: tab.id, area: 'documents' });
+                  }
+                  setTypeFilter(tab.id);
+                }}
                 className={cn(
                   'inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2.5 text-xs transition-colors',
                   typeFilter === tab.id

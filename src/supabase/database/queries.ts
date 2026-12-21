@@ -26,6 +26,47 @@ function scheduleCrewOnboardSync(
   });
 }
 
+function scheduleVesselSeatSync(
+  supabase: SupabaseClient,
+  vesselId: string | null | undefined,
+  reason: string,
+) {
+  if (!vesselId) return;
+  void (async () => {
+    try {
+      if (typeof window === 'undefined') {
+        const { supabaseAdmin } = await import('@/lib/supabaseAdmin');
+        const { syncVesselSeatQuantityForManager } = await import('@/lib/vessel-seats');
+        const { data: vessel } = await supabaseAdmin
+          .from('vessels')
+          .select('vessel_manager_id')
+          .eq('id', vesselId)
+          .maybeSingle();
+        if (!vessel?.vessel_manager_id) return;
+        await syncVesselSeatQuantityForManager({
+          managerUserId: vessel.vessel_manager_id as string,
+          vesselId,
+          reason,
+        });
+        return;
+      }
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) return;
+      await fetch('/api/vessel-seats/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ vesselId, reason }),
+      });
+    } catch (error) {
+      console.error('[vessel-seats] Failed to sync seat quantity', error);
+    }
+  })();
+}
+
 function scheduleCrewPlanReconcile(
   supabase: SupabaseClient,
   userId: string,
@@ -857,6 +898,39 @@ export async function getAllVesselAssignmentsByVessel(
 /**
  * Create a vessel assignment
  */
+async function assertCrewVesselCapacity(
+  supabase: SupabaseClient,
+  userId: string,
+  vesselId: string,
+) {
+  const { data: profile } = await supabase
+    .from('users')
+    .select('role, subscription_tier')
+    .eq('id', userId)
+    .maybeSingle();
+  if (!profile) return;
+
+  const { crewVesselLimit } = await import('@/supabase/database/subscription-helpers');
+  const limit = crewVesselLimit(profile);
+  if (limit == null) return;
+
+  const { data: rows, error } = await supabase
+    .from('vessel_assignments')
+    .select('vessel_id')
+    .eq('user_id', userId);
+  if (error) throw error;
+
+  const vesselIds = new Set(
+    (rows || []).map((row) => row.vessel_id).filter(Boolean),
+  );
+  if (vesselIds.has(vesselId)) return;
+  if (vesselIds.size >= limit) {
+    throw new Error(
+      `Crew Free includes up to ${limit} vessels. Upgrade to Crew Paid to add another vessel.`,
+    );
+  }
+}
+
 export async function createVesselAssignment(
   supabase: SupabaseClient,
   assignmentData: {
@@ -865,8 +939,22 @@ export async function createVesselAssignment(
     startDate: string; // YYYY-MM-DD format
     endDate?: string | null; // YYYY-MM-DD format, null if active
     position?: string | null;
+    /** Plus: Crew Premium included for this covered seat (no cap under seat model). */
+    plusPremiumIncluded?: boolean;
+    /** Vessel-approved paid seat. New signup crew stay unbilled until the crew page approves them. */
+    seatBillingApproved?: boolean;
+    /** Vessel invites can add a covered assignment even if the crew is already at the free cap. */
+    skipCrewVesselLimit?: boolean;
   }
 ): Promise<VesselAssignment> {
+  if (!assignmentData.skipCrewVesselLimit) {
+    await assertCrewVesselCapacity(
+      supabase,
+      assignmentData.userId,
+      assignmentData.vesselId,
+    );
+  }
+
   const { data, error } = await supabase
     .from('vessel_assignments')
     .insert({
@@ -875,6 +963,8 @@ export async function createVesselAssignment(
       start_date: assignmentData.startDate,
       end_date: assignmentData.endDate || null,
       position: assignmentData.position || null,
+      plus_premium_included: assignmentData.plusPremiumIncluded === true,
+      seat_billing_approved: assignmentData.seatBillingApproved === true,
     })
     .select()
     .single();
@@ -882,6 +972,9 @@ export async function createVesselAssignment(
   if (error) throw error;
 
   scheduleCrewPlanReconcile(supabase, assignmentData.userId, assignmentData.vesselId);
+  if (!assignmentData.endDate) {
+    scheduleVesselSeatSync(supabase, assignmentData.vesselId, 'assignment_created');
+  }
 
   return {
     id: data.id,
@@ -936,6 +1029,7 @@ export async function updateVesselAssignment(
 
   if (updates.endDate !== undefined) {
     scheduleCrewPlanReconcile(supabase, data.user_id);
+    scheduleVesselSeatSync(supabase, data.vessel_id as string, 'assignment_ended');
   }
 
   return {

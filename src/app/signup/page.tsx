@@ -17,6 +17,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { useSupabase, useUser } from '@/supabase';
 import { Loader2, UserPlus, Anchor, Compass, FileCheck } from 'lucide-react';
+import { authFailureReason, track } from '@/lib/analytics';
 import {
   WkAuthShell,
   WkAsideHero,
@@ -161,6 +162,11 @@ function SignupPageInner() {
     }
   }, [user, isUserLoading, router, redirectParam]);
 
+  useEffect(() => {
+    if (isCheckingUser) return;
+    track('auth_mode_changed', { mode: 'signup' });
+  }, [isCheckingUser]);
+
   const promoCodeWatch = form.watch('promoCode');
 
   useEffect(() => {
@@ -261,6 +267,7 @@ function SignupPageInner() {
       });
 
       if (authError) {
+        track('signup_failed', { reason: authFailureReason(authError.message), account: 'crew' });
         if (
           authError.message.includes('already registered') ||
           authError.message.includes('already exists')
@@ -346,7 +353,7 @@ function SignupPageInner() {
             : 'Welcome to SeaJourney! Your account has been successfully created.',
         });
 
-        let redirectUrl = redirectParam || '/offers';
+        let redirectUrl = redirectParam || '/dashboard';
         if (!redirectParam && planParam) {
           redirectUrl = `/offers?plan=${encodeURIComponent(planParam)}`;
         }
@@ -355,6 +362,7 @@ function SignupPageInner() {
       }
     } catch (error: any) {
       console.error('Signup failed:', error);
+      track('signup_failed', { reason: authFailureReason(error?.message), account: 'crew' });
       toast({
         title: 'Signup Failed',
         description:

@@ -16,6 +16,13 @@ import {
   buildTierPricingMapFromStripePrices,
   FALLBACK_TIER_PRICING_GBP,
 } from '@/lib/subscription-tier-pricing';
+import {
+  VESSEL_PLUS_SEAT_TIER,
+  VESSEL_STANDARD_SEAT_TIER,
+  seatTierForVesselTier,
+} from '@/lib/vessel-plans';
+import { findVesselSeatPriceId } from '@/lib/vessel-seats';
+import { createVesselAnnualSetupCheckout } from '@/lib/vessel-annual-billing';
 
 //
 // SUPABASE ADMIN CLIENT (server-only)
@@ -44,9 +51,11 @@ export interface StripePriceWithProduct extends Stripe.Price {
  * (each price represents a tier)
  *
  * @param isVesselAccount - If true, fetches vessel product prices, otherwise crew product prices
+ * @param options.includeSeats - When true, also return vessel seat add-on prices used on plan cards
  */
 export async function getStripeProducts(
   isVesselAccount: boolean = false,
+  options?: { includeSeats?: boolean },
 ): Promise<StripeProduct[]> {
   const productId = (
     isVesselAccount
@@ -66,12 +75,6 @@ export async function getStripeProducts(
   }
 
   try {
-    console.log(`\n========================================`);
-    console.log(`[STRIPE] Fetching ${productType} subscription prices`);
-    console.log(`[STRIPE] Product ID: ${productId}`);
-    console.log(`[STRIPE] Timestamp: ${new Date().toISOString()}`);
-    console.log(`========================================\n`);
-
     const prices = await stripe.prices.list({
       active: true,
       product: productId,
@@ -79,9 +82,8 @@ export async function getStripeProducts(
       expand: ['data.product'],
     });
 
-    console.log(`[STRIPE] Total prices fetched: ${prices.data.length}`);
-
-    // Filter to ensure we only return active prices on the right product
+    // Filter to ensure we only return active prices on the right product.
+    // Seat add-on prices (metadata.tier ends with _seat) are not plan cards.
     const filteredPrices: StripeProduct[] = prices.data.filter((price) => {
       const product = price.product as Stripe.Product;
 
@@ -89,47 +91,28 @@ export async function getStripeProducts(
         product?.id === productId ||
         (typeof price.product === 'string' && price.product === productId);
 
-      return isSubscriptionProduct && !!product && product.active && price.active;
+      const tier = (
+        price.metadata?.tier ||
+        price.metadata?.price_tier ||
+        ''
+      ).toLowerCase();
+      const isSeatAddon =
+        tier === VESSEL_STANDARD_SEAT_TIER ||
+        tier === VESSEL_PLUS_SEAT_TIER ||
+        tier.endsWith('_seat');
+      const isRemovedCrewTier =
+        !isVesselAccount && (tier === 'standard' || tier === 'professional' || tier === 'pro');
+      const includeSeats = options?.includeSeats === true;
+
+      return (
+        isSubscriptionProduct &&
+        !!product &&
+        product.active &&
+        price.active &&
+        (includeSeats || !isSeatAddon) &&
+        !isRemovedCrewTier
+      );
     }) as StripeProduct[];
-
-    console.log(`[STRIPE] Filtered active prices: ${filteredPrices.length}\n`);
-
-    // Print detailed information for each tier
-    console.log(`========================================`);
-    console.log(`[STRIPE] ${productType} SUBSCRIPTION TIER DETAILS`);
-    console.log(`========================================`);
-    
-    filteredPrices.forEach((price, index) => {
-      const product = price.product as Stripe.Product;
-      const amount = price.unit_amount ? (price.unit_amount / 100).toFixed(2) : 'N/A';
-      const currency = price.currency?.toUpperCase() || 'N/A';
-      const interval = price.recurring?.interval || 'one-time';
-      const intervalCount = price.recurring?.interval_count || 1;
-      const tier = price.metadata?.tier || price.metadata?.price_tier || price.nickname || 'unknown';
-      
-      console.log(`\n--- Tier ${index + 1} ---`);
-      console.log(`  Price ID: ${price.id}`);
-      console.log(`  Tier Name: ${tier}`);
-      console.log(`  Amount: ${currency} ${amount}`);
-      console.log(`  Interval: ${intervalCount} ${interval}(s)`);
-      console.log(`  Nickname: ${price.nickname || 'N/A'}`);
-      console.log(`  Active: ${price.active ? 'Yes' : 'No'}`);
-      console.log(`  Livemode: ${price.livemode ? 'Yes' : 'No'}`);
-      console.log(`  Product ID: ${product?.id || 'N/A'}`);
-      console.log(`  Product Name: ${product?.name || 'N/A'}`);
-      console.log(`  Metadata:`, JSON.stringify(price.metadata || {}, null, 2));
-      if (price.recurring) {
-        console.log(`  Recurring Details:`, {
-          interval: price.recurring.interval,
-          interval_count: price.recurring.interval_count,
-          usage_type: price.recurring.usage_type,
-        });
-      }
-    });
-
-    console.log(`\n========================================`);
-    console.log(`[STRIPE] End of ${productType} tier details`);
-    console.log(`========================================\n`);
 
     return filteredPrices;
   } catch (error: any) {
@@ -171,14 +154,24 @@ export async function getSubscriptionTierPricingMap(): Promise<Record<string, nu
   }
 }
 
+export type CreateCheckoutSessionOptions = {
+  /** When set for vessel checkout, seat quantity = billable crew on this vessel. */
+  vesselId?: string | null;
+  /** Skip Stripe trial (e.g. converting after DB vessel trial). */
+  skipTrial?: boolean;
+};
+
 export async function createCheckoutSession(
   priceId: string,
   userId: string,
   userEmail: string,
+  options?: CreateCheckoutSessionOptions,
 ): Promise<{ sessionId: string; url: string | null }> {
-  const origin = process.env.NEXT_PUBLIC_APP_URL || 'https://www.seajourney.co.uk';
-
   const price = await stripe.prices.retrieve(priceId, { expand: ['product'] });
+  const testOrigin = process.env.NODE_ENV === 'development' && !price.livemode
+    ? process.env.STRIPE_TEST_CHECKOUT_ORIGIN
+    : undefined;
+  const origin = testOrigin || process.env.NEXT_PUBLIC_APP_URL || 'https://www.seajourney.co.uk';
   const product = price.product as Stripe.Product;
 
   // Derive tier
@@ -192,10 +185,53 @@ export async function createCheckoutSession(
     else if (nick.includes('pro')) tier = 'pro';
   }
 
-  const trialPeriodDays = getSubscriptionTrialPeriodDaysForProduct(product.id);
+  const vesselProductId = (
+    process.env.STRIPE_VESSEL_SUBSCRIPTION_PRODUCT_ID || ''
+  )
+    .trim()
+    .replace(/[;,\s]+$/, '');
+  const isVesselProduct = Boolean(vesselProductId && product.id === vesselProductId);
+
+  let trialPeriodDays = options?.skipTrial
+    ? undefined
+    : getSubscriptionTrialPeriodDaysForProduct(product.id);
+
+  // Vessel DB trial is the free period — checkout after trial should charge immediately.
+  if (isVesselProduct && options?.skipTrial) {
+    trialPeriodDays = undefined;
+  }
+  // Prefer DB trial for vessels: do not stack a Stripe trial on vessel checkout.
+  if (isVesselProduct) {
+    trialPeriodDays = undefined;
+  }
+
+  if (isVesselProduct && price.recurring?.interval === 'year') {
+    return createVesselAnnualSetupCheckout({
+      priceId,
+      userId,
+      userEmail,
+      vesselId: options?.vesselId,
+      tier,
+      origin,
+    });
+  }
+
+  const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = [
+    { price: priceId, quantity: 1 },
+  ];
+
+  // Vessel signup charges the plan only. Approved crew seats are added later
+  // and billed on the next seat cycle.
+  const seatMeta = seatTierForVesselTier(tier);
+  const seatPriceId =
+    isVesselProduct && seatMeta ? await findVesselSeatPriceId(seatMeta) : null;
 
   const subscriptionData: Stripe.Checkout.SessionCreateParams.SubscriptionData = {
-    metadata: { userId, tier },
+    metadata: {
+      userId,
+      tier,
+      ...(options?.vesselId ? { vesselId: options.vesselId } : {}),
+    },
   };
   if (trialPeriodDays != null && trialPeriodDays > 0) {
     subscriptionData.trial_period_days = trialPeriodDays;
@@ -203,7 +239,7 @@ export async function createCheckoutSession(
 
   const session = await stripe.checkout.sessions.create({
     payment_method_types: ['card'],
-    line_items: [{ price: priceId, quantity: 1 }],
+    line_items: lineItems,
     mode: 'subscription',
     customer_email: userEmail,
     client_reference_id: userId,
@@ -215,6 +251,8 @@ export async function createCheckoutSession(
       tier,
       productId: product.id,
       productName: product.name,
+      ...(options?.vesselId ? { vesselId: options.vesselId } : {}),
+      ...(seatPriceId ? { seatPriceId } : {}),
       ...(trialPeriodDays != null && trialPeriodDays > 0
         ? { trialPeriodDays: String(trialPeriodDays) }
         : {}),
@@ -230,7 +268,7 @@ export async function createCheckoutSession(
  */
 export async function getUserStripeSubscription(
   userEmail: string,
-): Promise<{ subscription: Stripe.Subscription | null; customer: Stripe.Customer | null } | null> {
+): Promise<{ subscription: Stripe.Subscription | null; customer: Stripe.Customer | null; seatPeriodEnd?: number } | null> {
   try {
     const customers = await stripe.customers.list({ email: userEmail, limit: 1 });
 
@@ -255,7 +293,9 @@ export async function getUserStripeSubscription(
         })
       : null;
 
-    return { subscription, customer };
+    const seats = subs.find(sub => sub.metadata.vesselSeat === '1' &&
+      sub.metadata.baseSubscriptionId === subscription?.id && ['active','trialing'].includes(sub.status));
+    return { subscription, customer, seatPeriodEnd: seats?.current_period_end };
   } catch (error: any) {
     console.error('[STRIPE] Error fetching subscription:', error);
     throw new Error(
@@ -369,7 +409,23 @@ export async function generateSeaTimeReportData(
   filterType: 'vessel' | 'date_range',
   vesselId?: string,
   dateRange?: { from: Date; to: Date },
+  options?: { exportFormat?: string },
 ): Promise<SeaTimeReportData> {
+  if (options?.exportFormat && options.exportFormat !== 'pdf') {
+    const { data: exportProfile } = await supabaseAdmin
+      .from('users')
+      .select('*')
+      .eq('id', userId)
+      .maybeSingle();
+    const { getCrewVesselFeatureBoost } = await import('@/lib/crew-vessel-feature-boost.server');
+    const { hasCrewPremiumPlusFeatures } = await import('@/supabase/database/subscription-helpers');
+    const role = String(exportProfile?.role || '').toLowerCase();
+    const boost = role === 'crew' || role === 'captain' ? await getCrewVesselFeatureBoost(userId) : null;
+    const vesselOk = role === 'vessel' || role === 'admin';
+    if (!vesselOk && !hasCrewPremiumPlusFeatures(exportProfile, boost)) {
+      throw new Error('Multi-format exports require Crew Paid');
+    }
+  }
   // Use admin client for server actions to bypass RLS
   // This is safe because we're only fetching the requesting user's own data
   
@@ -903,9 +959,16 @@ export async function generateMasterDocReportData(
 ): Promise<SeaTimeReportData> {
   const { data: profile } = await supabaseAdmin
     .from('users')
-    .select('id, role, start_date')
+    .select('*')
     .eq('id', userId)
     .maybeSingle();
+  const { getCrewVesselFeatureBoost } = await import('@/lib/crew-vessel-feature-boost.server');
+  const { hasCrewPremiumPlusFeatures } = await import('@/supabase/database/subscription-helpers');
+  const role = String(profile?.role || '').toLowerCase();
+  const boost = role === 'crew' || role === 'captain' ? await getCrewVesselFeatureBoost(userId) : null;
+  if (role !== 'vessel' && role !== 'admin' && !hasCrewPremiumPlusFeatures(profile, boost)) {
+    throw new Error('Multi-format exports require Crew Paid');
+  }
 
   const { data: vessel } = await supabaseAdmin
     .from('vessels')
@@ -917,7 +980,6 @@ export async function generateMasterDocReportData(
     throw new Error('Vessel not found');
   }
 
-  const role = String(profile?.role || '').toLowerCase();
   const isVesselAccount =
     role === 'vessel' || role === 'admin' || vessel.vessel_manager_id === userId;
   const candidates: string[] = [];

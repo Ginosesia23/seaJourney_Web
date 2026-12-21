@@ -8,10 +8,14 @@ export const FALLBACK_TIER_PRICING_GBP: Record<string, number> = {
   crew_limited: 0,
   vessel_linked: 0,
   standard: 4.99,
-  premium: 9.99,
+  premium: 6.99,
+  crew_paid: 6.99,
   pro: 14.99,
   professional: 14.99,
-  // Kept as last-resort fallbacks only — prefer Stripe via getSubscriptionTierPricingMap
+  // Current sale tiers
+  vessel_standard: 39.99,
+  vessel_plus: 89.99,
+  // Legacy fallbacks for historical MRR / display only
   vessel_lite: 49.99,
   vessel_basic: 79.99,
   vessel_pro: 99.99,
@@ -38,22 +42,48 @@ export function canonicalizeSubscriptionTier(raw: string | null | undefined): st
 
   if (!lower || lower === 'unknown') return null;
 
+  if (lower === 'seajourney_standard' || lower === 'vessel_standard') {
+    return 'vessel_standard';
+  }
+  if (lower === 'seajourney_plus' || lower === 'vessel_plus') {
+    return 'vessel_plus';
+  }
+
   const isVessel = lower.includes('vessel') || lower.includes('fleet');
 
-  if (isVessel) {
+  if (isVessel || lower === 'vessel_standard' || lower === 'vessel_plus') {
+    if (lower === 'vessel_standard' || lower === 'seajourney_standard') {
+      return 'vessel_standard';
+    }
+    if (lower === 'vessel_plus' || lower === 'seajourney_plus' || lower === 'plus') {
+      return 'vessel_plus';
+    }
     if (lower.includes('fleet')) return 'vessel_fleet';
-    if (lower.includes('pro') && !lower.includes('premium')) return 'vessel_pro';
+    if (lower.includes('pro') && !lower.includes('premium') && !lower.includes('plus')) {
+      return 'vessel_pro';
+    }
     if (lower.includes('premium') || lower.includes('basic')) return 'vessel_basic';
-    if (lower.includes('standard') || lower.includes('lite')) return 'vessel_lite';
+    if (lower.includes('lite')) return 'vessel_lite';
+    if (lower.includes('plus')) return 'vessel_plus';
+    if (lower.includes('standard')) return 'vessel_standard';
   }
 
   if (lower.includes('professional') || lower === 'pro' || lower === 'crew_pro') {
     return 'professional';
   }
-  if (lower.includes('premium')) return 'premium';
+  if (
+    lower.includes('premium') ||
+    lower === 'paid' ||
+    lower === 'crew_paid' ||
+    lower.includes('crew_paid')
+  ) {
+    return 'premium';
+  }
   if (lower.includes('standard')) return 'standard';
 
   if (
+    lower === 'vessel_standard' ||
+    lower === 'vessel_plus' ||
     lower === 'vessel_lite' ||
     lower === 'vessel_basic' ||
     lower === 'vessel_pro' ||
@@ -93,6 +123,7 @@ export function buildTierPricingMapFromStripePrices(
   const fromStripe: Record<string, { amount: number; interval: string }> = {};
 
   for (const price of prices) {
+    if (isSeatAddonPrice(price)) continue;
     const rawTier =
       price.metadata?.tier || price.metadata?.price_tier || price.nickname || '';
     const tier = canonicalizeSubscriptionTier(rawTier);
@@ -151,6 +182,21 @@ export function formatGbpAmount(amount: number): string {
   return `£${amount.toFixed(2)}`;
 }
 
+function stripePriceRawTier(price: StripePriceLike): string {
+  return String(
+    price.metadata?.tier || price.metadata?.price_tier || price.nickname || '',
+  );
+}
+
+function normalizeStripeTierKey(raw: string): string {
+  return raw.toLowerCase().replace(/[\s-]+/g, '_').trim();
+}
+
+export function isSeatAddonPrice(price: StripePriceLike): boolean {
+  const raw = normalizeStripeTierKey(stripePriceRawTier(price));
+  return raw.endsWith('_seat') || raw.includes('_seat');
+}
+
 /** Marketing / fallback monthly price for a plan name or tier key. */
 export function catalogMonthlyPriceLabel(planNameOrTier: string): string {
   const tier = canonicalizeSubscriptionTier(planNameOrTier) ?? planNameOrTier;
@@ -160,15 +206,16 @@ export function catalogMonthlyPriceLabel(planNameOrTier: string): string {
 export function findMatchingStripePrice<T extends StripePriceLike & { id?: string }>(
   prices: readonly T[],
   planNameOrTier: string,
+  options?: { interval?: 'month' | 'year' },
 ): T | undefined {
   const templateTier = canonicalizeSubscriptionTier(planNameOrTier);
   if (!templateTier) return undefined;
   const isVesselTemplate = templateTier.startsWith('vessel_');
+  const preferredInterval = options?.interval ?? 'month';
 
   const matches = prices.filter((price) => {
-    const raw = String(
-      price.metadata?.tier || price.metadata?.price_tier || price.nickname || '',
-    );
+    if (isSeatAddonPrice(price)) return false;
+    const raw = stripePriceRawTier(price);
     const priceTier = canonicalizeSubscriptionTier(raw);
     if (!priceTier) return false;
     const isVesselPrice =
@@ -185,8 +232,50 @@ export function findMatchingStripePrice<T extends StripePriceLike & { id?: strin
   });
 
   if (matches.length === 0) return undefined;
+  const preferred = matches.filter(
+    (p) => (p.recurring?.interval || 'month') === preferredInterval,
+  );
+  if (preferred.length > 0) return preferred[0];
   const monthly = matches.find((p) => (p.recurring?.interval || 'month') === 'month');
   return monthly ?? matches[0];
+}
+
+function seatTierForSaleTier(tier: string | null | undefined): string | null {
+  const canonical = canonicalizeSubscriptionTier(tier) ?? (tier || '').toLowerCase();
+  if (
+    canonical === 'vessel_plus' ||
+    canonical === 'vessel_basic' ||
+    canonical === 'vessel_pro' ||
+    canonical === 'vessel_fleet'
+  ) {
+    return 'vessel_plus_seat';
+  }
+  if (canonical === 'vessel_standard' || canonical === 'vessel_lite') {
+    return 'vessel_standard_seat';
+  }
+  return null;
+}
+
+export function findMatchingStripeSeatPrice<T extends StripePriceLike>(
+  prices: readonly T[],
+  planNameOrTier: string,
+): T | undefined {
+  const seatTier = seatTierForSaleTier(planNameOrTier);
+  if (!seatTier) return undefined;
+  return prices.find((price) => {
+    const raw = normalizeStripeTierKey(stripePriceRawTier(price));
+    return raw === seatTier;
+  });
+}
+
+export function stripeSeatPriceLine(
+  unitAmount: number,
+  options?: { interval?: 'month' | 'year' },
+): string {
+  const label = formatGbpAmount(unitAmount / 100);
+  return options?.interval === 'year'
+    ? `+ ${label} per crew member / month`
+    : `+ ${label} per crew member`;
 }
 
 export function overlayCatalogAndStripePrice<T extends {
@@ -194,36 +283,57 @@ export function overlayCatalogAndStripePrice<T extends {
   price: string;
   priceSuffix?: string;
   priceId?: string;
-}>(template: T, prices: readonly StripePriceLike[] | null | undefined): T {
-  const catalog = catalogMonthlyPriceLabel(template.name);
-  const match = prices?.length
-    ? findMatchingStripePrice(prices as Array<StripePriceLike & { id?: string }>, template.name)
+  catalogKey?: string;
+  priceLine?: string;
+}>(template: T, prices: readonly StripePriceLike[] | null | undefined, options?: { interval?: 'month' | 'year' }): T {
+  const tierLookup = template.catalogKey ?? template.name;
+  const preferredInterval = options?.interval ?? 'month';
+  const catalog = catalogMonthlyPriceLabel(tierLookup);
+  const priceList = prices?.length
+    ? (prices as Array<StripePriceLike & { id?: string }>)
+    : [];
+  const match = priceList.length
+    ? findMatchingStripePrice(priceList, tierLookup, options)
     : undefined;
+  const displayPrice =
+    preferredInterval === 'year' && template.price ? template.price : catalog;
+  const displaySuffix =
+    preferredInterval === 'year' && template.priceSuffix
+      ? template.priceSuffix
+      : template.priceSuffix ?? '/ month';
 
-  if (!match || match.unit_amount == null) {
-    return {
-      ...template,
-      price: catalog,
-      priceSuffix: template.priceSuffix ?? '/ month',
+  let next: T = {
+    ...template,
+    price: displayPrice,
+    priceSuffix: displaySuffix,
+  };
+
+  const matchInterval = match?.recurring?.interval || 'month';
+  const intervalMatches =
+    !!match &&
+    match.unit_amount != null &&
+    matchInterval === preferredInterval;
+
+  if (intervalMatches && match) {
+    next = {
+      ...next,
+      price: formatGbpAmount(match.unit_amount! / 100),
+      priceSuffix: matchInterval === 'year' ? '/ year' : '/ month',
+      priceId: match.id,
     };
   }
 
-  const stripeAmount = match.unit_amount / 100;
-  const catalogAmount = lookupTierPriceGbp(
-    FALLBACK_TIER_PRICING_GBP,
-    canonicalizeSubscriptionTier(template.name) ?? template.name,
-  );
-  if (Math.abs(stripeAmount - catalogAmount) > 0.001) {
-    console.warn(
-      `[pricing] Stripe amount £${stripeAmount.toFixed(2)} for "${template.name}" differs from catalog £${catalogAmount.toFixed(2)}. Showing catalog price.`,
-    );
+  if (template.priceLine) {
+    const seat = findMatchingStripeSeatPrice(priceList, tierLookup);
+    if (seat?.unit_amount != null) {
+      next = {
+        ...next,
+        priceLine: stripeSeatPriceLine(seat.unit_amount, {
+          interval: preferredInterval,
+        }),
+      };
+    }
   }
 
-  const interval = match.recurring?.interval || 'month';
-  return {
-    ...template,
-    price: catalog,
-    priceSuffix: `/ ${interval}`,
-    priceId: (match as { id?: string }).id,
-  };
+  return next;
 }

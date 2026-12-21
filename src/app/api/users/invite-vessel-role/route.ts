@@ -35,7 +35,11 @@ import { findUserProfileByEmail } from '@/lib/admin/lookup-user-by-email';
 import { createVesselAssignment, updateVesselAssignment } from '@/supabase/database/queries';
 import { approveVesselPlanCoverageForInvite } from '@/lib/vessel-plan-coverage';
 import { reconcileCrewPersonalPlanForUser } from '@/lib/crew-personal-plan-on-vessel';
-import { hasActiveSubscription, VESSEL_PREMIUM_PLUS_TIERS } from '@/supabase/database/subscription-helpers';
+import {
+  canonicalizeVesselTier,
+  hasActiveSubscription,
+  VESSEL_PLUS_TIERS,
+} from '@/supabase/database/subscription-helpers';
 import { Resend } from 'resend';
 import { sendWelcomeEmail } from '@/lib/welcome-email';
 import { EMAIL_PRIMARY_BLUE } from '@/lib/email-colors';
@@ -215,13 +219,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const tier = (vesselUser.subscription_tier || '').toString().toLowerCase();
-    if (!VESSEL_PREMIUM_PLUS_TIERS.has(tier) || !hasActiveSubscription(vesselUser)) {
+    const tier = canonicalizeVesselTier(vesselUser.subscription_tier);
+    if (!VESSEL_PLUS_TIERS.has(tier) || !hasActiveSubscription(vesselUser)) {
       return NextResponse.json(
         {
-          error: 'Premium tier required',
+          error: 'Plus tier required',
           message:
-            'Vessel-linked accounts are available on Vessel Premium, Professional, and Fleet plans. Upgrade your plan to add captain, officer, engineer, or manager accounts linked to this vessel.',
+            'Vessel-linked accounts are available on SeaJourney Plus. Upgrade your plan to add captain, officer, engineer, or manager accounts linked to this vessel.',
         },
         { status: 402 },
       );
@@ -406,6 +410,8 @@ export async function POST(req: NextRequest) {
         startDate: today,
         endDate: null,
         position: config.position,
+        skipCrewVesselLimit: true,
+        seatBillingApproved: true,
       });
       await updateVesselAssignment(supabaseAdmin as never, assignment.id, {
         assignmentRole: config.assignmentRole,
@@ -420,6 +426,19 @@ export async function POST(req: NextRequest) {
         await reconcileCrewPersonalPlanForUser(userId);
       } catch (coverageErr) {
         console.error('[INVITE VESSEL ROLE] Plan coverage auto-approve failed:', coverageErr);
+      }
+      if (vesselUserId) {
+        try {
+          const { syncVesselSeatQuantityForManager } = await import('@/lib/vessel-seats');
+          await syncVesselSeatQuantityForManager({
+            managerUserId: vesselUserId,
+            vesselId,
+            actorUserId: vesselUserId,
+            reason: 'invite_vessel_role',
+          });
+        } catch (seatErr) {
+          console.error('[INVITE VESSEL ROLE] seat sync failed:', seatErr);
+        }
       }
     } catch (assignErr) {
       console.error('[INVITE VESSEL ROLE] Failed to create vessel assignment:', assignErr);

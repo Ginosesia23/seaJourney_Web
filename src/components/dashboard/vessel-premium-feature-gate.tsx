@@ -23,7 +23,7 @@ export function VesselPremiumFeatureGate({
   title,
   description,
   featureLabel = 'This feature',
-  plansLabel = 'Vessel Premium, Vessel Professional, and Fleet',
+  plansLabel = 'SeaJourney Standard and Plus',
 }: VesselPremiumFeatureGateProps) {
   const router = useRouter();
 

@@ -40,6 +40,7 @@ import {
 import { useUser, useSupabase } from '@/supabase';
 import { useCollection, useDoc } from '@/supabase/database';
 import { useToast } from '@/hooks/use-toast';
+import { track } from '@/lib/analytics';
 import {
   getPassageLogs,
   getPassageLogsByVessel,
@@ -847,7 +848,7 @@ export default function PassageLogbookPage() {
       const message =
         role === 'vessel'
           ? 'Passage Log Book requires an active vessel subscription.'
-          : 'Passage Log Book is available on Crew Premium and Professional plans.';
+          : 'Passage Log Book is available on Crew Paid.';
       toast({
         title: 'Subscription Required',
         description: message,
@@ -935,6 +936,7 @@ export default function PassageLogbookPage() {
           notes: data.notes || undefined,
           source: 'manual',
         });
+        track('passage_started', { source: 'logbook' });
 
         toast({
           title: 'Passage Added',

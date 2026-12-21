@@ -13,20 +13,35 @@ import {
   resolveFeatureTierAccess,
   type FeatureTierAccess,
 } from '@/lib/feature-flags/tier-access';
-import type {
-  CrewVesselFeatureBoost,
-  CrewVesselFeatureBoostState,
-} from '@/lib/crew-vessel-feature-boost';
+import type { CrewVesselFeatureBoostState } from '@/lib/crew-vessel-feature-boost';
+import { isCrewLimitedNavigationRestricted } from '@/lib/crew-vessel-feature-boost';
 import {
+  hasVesselCrewCoverage,
+  isCrewFreeAccount,
   isCrewLimitedAccount,
   isPersonalPlanPausedForVessel,
 } from '@/supabase/database/subscription-helpers';
-import { CREW_LIMITED_ALLOWED_HREFS } from '@/lib/vessel-linked-features';
+import {
+  CREW_FREE_ALLOWED_HREFS,
+  CREW_LIMITED_ALLOWED_HREFS,
+} from '@/lib/vessel-linked-features';
+
+type CrewNavVesselContext = Pick<
+  CrewVesselFeatureBoostState,
+  'boost' | 'managerTier' | 'assignedVesselId'
+>;
 
 function isCrewNavRestrictedForHrefCheck(
   profile: unknown,
-  vesselBoost: CrewVesselFeatureBoost | null,
+  vesselContext: CrewNavVesselContext | null | undefined,
 ): boolean {
+  const vesselBoost = vesselContext?.boost ?? null;
+  if (isCrewFreeAccount(profile) && !hasVesselCrewCoverage(vesselContext)) {
+    return true;
+  }
+  if (isCrewLimitedNavigationRestricted(profile, vesselBoost, vesselContext)) {
+    return true;
+  }
   if (vesselBoost) return false;
   if (isCrewLimitedAccount(profile)) return true;
   if (isPersonalPlanPausedForVessel(profile)) return true;
@@ -41,7 +56,7 @@ function hrefMatchesPath(pathname: string, href: string): boolean {
 /** Dashboard routes opened by platform feature flags for this profile. */
 export function featureFlagRoutesAccessibleToProfile(opts: {
   profile: unknown;
-  vesselContext?: Pick<CrewVesselFeatureBoostState, 'boost' | 'managerTier'>;
+  vesselContext?: CrewNavVesselContext;
   enabledMap: Record<string, boolean>;
   tierAccess: Record<FeatureFlagKey, FeatureTierAccess>;
   isAdmin?: boolean;
@@ -60,6 +75,7 @@ export function featureFlagRoutesAccessibleToProfile(opts: {
       !meetsFeatureTierAccess(opts.profile, def, access, {
         boost: opts.vesselContext?.boost ?? null,
         managerTier: opts.vesselContext?.managerTier ?? null,
+        assignedVesselId: opts.vesselContext?.assignedVesselId ?? null,
       })
     ) {
       continue;
@@ -73,11 +89,17 @@ export function featureFlagRoutesAccessibleToProfile(opts: {
 
 export function resolveCrewRestrictedAllowedHrefs(opts: {
   profile: unknown;
-  vesselContext?: Pick<CrewVesselFeatureBoostState, 'boost' | 'managerTier'>;
+  vesselContext?: CrewNavVesselContext;
   enabledMap: Record<string, boolean>;
   tierAccess: Record<FeatureFlagKey, FeatureTierAccess>;
   isAdmin?: boolean;
 }): Set<string> {
+  if (
+    isCrewFreeAccount(opts.profile) &&
+    !hasVesselCrewCoverage(opts.vesselContext)
+  ) {
+    return new Set<string>(CREW_FREE_ALLOWED_HREFS);
+  }
   const allowed = new Set<string>(CREW_LIMITED_ALLOWED_HREFS);
   for (const href of featureFlagRoutesAccessibleToProfile(opts)) {
     allowed.add(href);
@@ -88,14 +110,14 @@ export function resolveCrewRestrictedAllowedHrefs(opts: {
 export function isCrewRestrictedDashboardHrefAllowed(
   pathname: string,
   profile: unknown,
-  vesselContext: Pick<CrewVesselFeatureBoostState, 'boost' | 'managerTier'>,
+  vesselContext: CrewNavVesselContext,
   opts: {
     enabledMap: Record<string, boolean>;
     tierAccess: Record<FeatureFlagKey, FeatureTierAccess>;
     isAdmin?: boolean;
   },
 ): boolean {
-  if (!isCrewNavRestrictedForHrefCheck(profile, vesselContext.boost ?? null)) {
+  if (!isCrewNavRestrictedForHrefCheck(profile, vesselContext)) {
     return true;
   }
 

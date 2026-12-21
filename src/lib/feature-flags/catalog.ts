@@ -57,12 +57,12 @@ export const FEATURE_FLAG_CATALOG: FeatureFlagDefinition[] = [
     key: 'passages_map',
     label: 'Passage tracks (AIS map)',
     description:
-      'Visual AIS passage map for crew Premium+ and vessel Premium+.',
+      'Visual AIS passage map for crew Premium+ and SeaJourney Standard/Plus vessels.',
     audience: 'both',
     routes: ['/dashboard/passages-map'],
     defaultEnabled: true,
     defaultMinCrewTier: 'premium',
-    defaultMinVesselTier: 'vessel_basic',
+    defaultMinVesselTier: 'vessel_standard',
   },
   {
     key: 'passage_logbook',
@@ -72,17 +72,18 @@ export const FEATURE_FLAG_CATALOG: FeatureFlagDefinition[] = [
     routes: ['/dashboard/passage-logbook'],
     defaultEnabled: true,
     defaultMinCrewTier: 'premium',
-    defaultMinVesselTier: 'vessel_lite',
+    defaultMinVesselTier: 'vessel_standard',
   },
   {
     key: 'ais_history_import',
     label: 'AIS history import',
-    description: 'Import historical AIS positions into the calendar / state log.',
+    description:
+      'Import historical AIS positions into the calendar / state log. Included on SeaJourney Plus after the first payment; Crew Paid for personal history.',
     audience: 'both',
     routes: ['/dashboard/ais-import'],
     defaultEnabled: true,
     defaultMinCrewTier: 'premium',
-    defaultMinVesselTier: 'vessel_basic',
+    defaultMinVesselTier: 'vessel_plus',
   },
   {
     key: 'ais_live_tracking',
@@ -93,7 +94,7 @@ export const FEATURE_FLAG_CATALOG: FeatureFlagDefinition[] = [
     routes: [],
     defaultEnabled: true,
     defaultMinCrewTier: 'premium',
-    defaultMinVesselTier: 'vessel_basic',
+    defaultMinVesselTier: 'vessel_standard',
   },
   {
     key: 'visa_tracker',
@@ -121,7 +122,7 @@ export const FEATURE_FLAG_CATALOG: FeatureFlagDefinition[] = [
     routes: ['/dashboard/watch-schedule', '/dashboard/my-watch-schedule'],
     defaultEnabled: true,
     defaultMinCrewTier: 'premium',
-    defaultMinVesselTier: 'vessel_basic',
+    defaultMinVesselTier: 'vessel_standard',
   },
   {
     key: 'crew_rotation',
@@ -130,7 +131,7 @@ export const FEATURE_FLAG_CATALOG: FeatureFlagDefinition[] = [
     audience: 'vessel',
     routes: ['/dashboard/crew-rotation', '/dashboard/leave'],
     defaultEnabled: true,
-    defaultMinVesselTier: 'vessel_basic',
+    defaultMinVesselTier: 'vessel_standard',
   },
   {
     key: 'testimonials',
@@ -139,7 +140,7 @@ export const FEATURE_FLAG_CATALOG: FeatureFlagDefinition[] = [
     audience: 'crew',
     routes: ['/dashboard/career-documents', '/dashboard/applications'],
     defaultEnabled: true,
-    defaultMinCrewTier: 'premium',
+    defaultMinCrewTier: 'set:free,crew_limited,standard,premium,professional',
   },
   {
     key: 'apply_tickets',
@@ -158,7 +159,7 @@ export const FEATURE_FLAG_CATALOG: FeatureFlagDefinition[] = [
     audience: 'crew',
     routes: ['/dashboard/career-progress'],
     defaultEnabled: true,
-    defaultMinCrewTier: 'premium',
+    defaultMinCrewTier: 'set:crew_limited,standard,premium,professional',
   },
   {
     key: 'training_records',
@@ -175,11 +176,11 @@ export const FEATURE_FLAG_CATALOG: FeatureFlagDefinition[] = [
   {
     key: 'vessel_document_generator',
     label: 'Vessel document generator',
-    description: 'Vessel Form Builder / document generator.',
+    description: 'Vessel Form Builder / document generator (Standard and Plus).',
     audience: 'vessel',
     routes: ['/dashboard/documents'],
     defaultEnabled: true,
-    defaultMinVesselTier: 'vessel_basic',
+    defaultMinVesselTier: 'vessel_standard',
   },
   {
     key: 'certificates',
@@ -215,17 +216,17 @@ export const FEATURE_FLAG_CATALOG: FeatureFlagDefinition[] = [
     audience: 'both',
     routes: ['/dashboard/export'],
     defaultEnabled: true,
-    defaultMinCrewTier: 'premium',
-    defaultMinVesselTier: 'vessel_lite',
+    defaultMinCrewTier: 'set:crew_limited,standard,premium,professional',
+    defaultMinVesselTier: 'vessel_standard',
   },
   {
     key: 'vessel_team_accounts',
     label: 'Vessel team accounts',
-    description: 'Vessel Pro linked team accounts (Vessel Roles).',
+    description: 'Linked team accounts / Vessel Roles (Plus).',
     audience: 'vessel',
     routes: ['/dashboard/vessel-roles'],
     defaultEnabled: true,
-    defaultMinVesselTier: 'vessel_basic',
+    defaultMinVesselTier: 'vessel_plus',
   },
 ];
 

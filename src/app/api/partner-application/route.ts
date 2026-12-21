@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { sendPartnerApplicationEmails } from '@/lib/partner-application-email';
 
 const partnerApplicationSchema = z.object({
-  name: z.string().trim().min(2).max(120),
+  name: z.string().trim().min(2).max(120).optional(),
   email: z.string().trim().email().max(254),
   company: z.string().trim().max(160).optional().nullable(),
   audience: z.enum([
@@ -14,8 +14,8 @@ const partnerApplicationSchema = z.object({
     'trainer',
     'creator',
     'other',
-  ]),
-  reach: z.enum(['local', 'regional', 'global', 'not_sure']),
+  ]).optional(),
+  reach: z.enum(['local', 'regional', 'global', 'not_sure']).optional(),
   channels: z.string().trim().max(2000).optional().nullable(),
   message: z.string().trim().max(4000).optional().nullable(),
   /** Honeypot — must stay empty for real submissions. */
@@ -29,7 +29,7 @@ export async function POST(request: NextRequest) {
 
     if (!parsed.success) {
       return NextResponse.json(
-        { error: 'Please check the form and try again.' },
+        { error: 'Please enter a valid email address.' },
         { status: 400 },
       );
     }
@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error:
-            'We could not send your application right now. Please email hello@seajourneyapp.com and we will help you directly.',
+            'We could not send your request right now. Please email hello@seajourneyapp.com and we will help you directly.',
         },
         { status: 503 },
       );

@@ -227,13 +227,42 @@ export async function PUT(req: NextRequest) {
   });
 
   if (error || !request) {
-    const status = error === 'Forbidden' ? 403 : 404;
+    const status =
+      error === 'Forbidden'
+        ? 403
+        : error === 'Crew member is not currently assigned to this vessel'
+          ? 400
+          : 404;
     return NextResponse.json({ error: error || 'Not found' }, { status });
   }
 
   if (action === 'approve') {
     try {
+      const { error: seatError } = await supabaseAdmin
+        .from('vessel_assignments')
+        .update({
+          seat_billing_approved: true,
+          grandfather_crew_boost: false,
+          plus_premium_included: true,
+        })
+        .eq('user_id', request.crew_user_id)
+        .eq('vessel_id', request.vessel_id)
+        .is('end_date', null);
+      if (seatError) {
+        console.error('[vessel-plan-coverage] seat approve failed', seatError);
+      }
+
       await reconcileCrewPersonalPlanForUser(request.crew_user_id);
+
+      if (request.vessel_manager_id) {
+        const { syncVesselSeatQuantityForManager } = await import('@/lib/vessel-seats');
+        await syncVesselSeatQuantityForManager({
+          managerUserId: request.vessel_manager_id,
+          vesselId: request.vessel_id,
+          actorUserId: user.id,
+          reason: 'coverage_approved',
+        });
+      }
     } catch (err) {
       console.error('[vessel-plan-coverage] reconcile after approve failed', err);
     }

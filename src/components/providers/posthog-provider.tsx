@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import posthog from 'posthog-js';
 import { useUser } from '@/supabase';
 import { useDoc } from '@/supabase/database';
 import type { UserProfile } from '@/lib/types';
+import { screenNameForPath, track } from '@/lib/analytics';
 
 const POSTHOG_KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 const POSTHOG_HOST = process.env.NEXT_PUBLIC_POSTHOG_HOST || 'https://us.i.posthog.com';
@@ -47,6 +48,7 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
   const { data: profile, isLoading: isProfileLoading } = useDoc<UserProfile>('users', user?.id);
 
   const isAdmin = profileRole(profile) === 'admin';
+  const identifiedUserId = useRef<string | null>(null);
   // useDoc reports "not loading" for a render before the profile fetch
   // starts — wait for the signed-in user's own row before deciding.
   const identityReady =
@@ -62,8 +64,14 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
     if (isAdmin) {
       // No reset(): it mints a fresh anonymous distinct_id on every load.
       if (!posthog.has_opted_out_capturing()) posthog.opt_out_capturing();
+      identifiedUserId.current = user?.id ?? null;
       return;
     }
+
+    if (identifiedUserId.current && !user?.id) {
+      posthog.reset();
+    }
+    identifiedUserId.current = user?.id ?? null;
 
     if (posthog.has_opted_out_capturing()) posthog.opt_in_capturing();
 
@@ -95,11 +103,35 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
     if (typeof posthog.has_opted_out_capturing === 'function' && posthog.has_opted_out_capturing()) {
       return;
     }
+    const screen = screenNameForPath(pathname);
     posthog.capture('$pageview', {
       $current_url: window.location.href,
       $pathname: pathname,
+      $screen_name: screen,
     });
+    track('page_opened', { screen, pathname });
+    if (pathname.startsWith('/dashboard/passage-logbook') || pathname.startsWith('/dashboard/passages-map')) {
+      track('passage_tool_opened', { screen });
+    }
+    if (pathname.startsWith('/dashboard/watch-schedule') || pathname.startsWith('/dashboard/my-watch-schedule')) {
+      track('nav_watch_tool_opened', { screen });
+    }
+    if (pathname.startsWith('/dashboard/career-documents') || pathname.startsWith('/dashboard/sign-offs')) {
+      track('testimonial_coverage_viewed', { screen });
+    }
   }, [pathname, shouldCapture]);
+
+  useEffect(() => {
+    if (!shouldCapture) return;
+    initPostHog();
+    try {
+      if (sessionStorage.getItem('sj_app_opened') === '1') return;
+      sessionStorage.setItem('sj_app_opened', '1');
+    } catch {
+      // sessionStorage can be blocked; still record the open.
+    }
+    track('app_opened', { platform: 'web' });
+  }, [shouldCapture]);
 
   return <>{children}</>;
 }

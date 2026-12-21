@@ -21,12 +21,12 @@
  */
 
 import Link from 'next/link';
-import { useEffect, useState, type ReactNode, type ButtonHTMLAttributes } from 'react';
-import { Loader2, Moon, Sparkles, Sun, ArrowLeft, ArrowRight } from 'lucide-react';
+import { type ReactNode, type ButtonHTMLAttributes } from 'react';
+import { Loader2, ArrowLeft, ArrowRight } from 'lucide-react';
 import Logo from '@/components/logo';
 import { cn } from '@/lib/utils';
 
-export type WkThemeMode = 'auto' | 'light' | 'dark';
+import { ThemeToggle } from './theme-toggle';
 
 // Shared class strings so auth pages stay visually consistent
 export const wkInputCls =
@@ -87,52 +87,8 @@ const themeCss = `
   background-color: var(--wk-bg);
 }
 
-@media (prefers-color-scheme: dark) {
-  .wk:not([data-wk-force="light"]) {
-    --wk-bg:          #060b17;
-    --wk-bg-raised:  #0a1324;
-    --wk-bg-subtle:  #070d1c;
-    --wk-bg-deep:    #03070f;
-    --wk-card:        #0e1a2e;
-    --wk-card-alt:   #111f38;
 
-    --wk-text:        #e7eef9;
-    --wk-text-soft:  #a8b6ca;
-    --wk-text-muted: #6f8097;
-
-    --wk-line:        rgba(255, 255, 255, 0.08);
-    --wk-line-strong: rgba(255, 255, 255, 0.16);
-
-    --wk-accent:       #38bdf8;
-    --wk-accent-strong: #0ea5e9;
-    --wk-accent-soft:  rgba(56, 189, 248, 0.14);
-    --wk-accent-ring: rgba(56, 189, 248, 0.35);
-
-    --wk-accent-2:      #2dd4bf;
-    --wk-accent-2-soft: rgba(45, 212, 191, 0.16);
-
-    --wk-bad:         #f87171;
-    --wk-bad-soft:   rgba(248, 113, 113, 0.14);
-
-    --wk-good:       #4ade80;
-    --wk-good-soft:  rgba(74, 222, 128, 0.14);
-    --wk-good-ring:  rgba(74, 222, 128, 0.32);
-
-    --wk-warn:       #fbbf24;
-    --wk-warn-soft:  rgba(251, 191, 36, 0.16);
-    --wk-warn-ring:  rgba(251, 191, 36, 0.32);
-
-    --wk-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-    --wk-shadow-md: 0 10px 30px -12px rgba(0, 0, 0, 0.6);
-    --wk-shadow-lg: 0 30px 80px -40px rgba(0, 0, 0, 0.8);
-    --wk-glow:      0 20px 60px -20px rgba(129, 140, 248, 0.45);
-
-    --wk-btn-from: #38bdf8;
-    --wk-btn-to:   #818cf8;
-  }
-}
-
-.wk[data-wk-force="dark"] {
+html.dark .wk {
   --wk-bg:          #060b17;
   --wk-bg-raised:  #0a1324;
   --wk-bg-subtle:  #070d1c;
@@ -247,30 +203,14 @@ const themeCss = `
 }
 
 /* Dark-mode tweaks so neither tone gets washed out on the deep navy canvas. */
-@media (prefers-color-scheme: dark) {
-  .wk:not([data-wk-force="light"]) .wk-auth-card[data-code-type="sj"] {
-    --wk-accent: #38bdf8;
-    --wk-accent-strong: #0ea5e9;
-    --wk-accent-soft: rgba(56, 189, 248, 0.14);
-    --wk-accent-ring: rgba(56, 189, 248, 0.35);
-    --wk-grad-accent: linear-gradient(135deg, #38bdf8 0%, #818cf8 100%);
-  }
-  .wk:not([data-wk-force="light"]) .wk-auth-card[data-code-type="pos"] {
-    --wk-accent: #2dd4bf;
-    --wk-accent-strong: #14b8a6;
-    --wk-accent-soft: rgba(45, 212, 191, 0.16);
-    --wk-accent-ring: rgba(45, 212, 191, 0.35);
-    --wk-grad-accent: linear-gradient(135deg, #2dd4bf 0%, #22d3ee 100%);
-  }
-}
-.wk[data-wk-force="dark"] .wk-auth-card[data-code-type="sj"] {
+html.dark .wk .wk-auth-card[data-code-type="sj"] {
   --wk-accent: #38bdf8;
   --wk-accent-strong: #0ea5e9;
   --wk-accent-soft: rgba(56, 189, 248, 0.14);
   --wk-accent-ring: rgba(56, 189, 248, 0.35);
   --wk-grad-accent: linear-gradient(135deg, #38bdf8 0%, #818cf8 100%);
 }
-.wk[data-wk-force="dark"] .wk-auth-card[data-code-type="pos"] {
+html.dark .wk .wk-auth-card[data-code-type="pos"] {
   --wk-accent: #2dd4bf;
   --wk-accent-strong: #14b8a6;
   --wk-accent-soft: rgba(45, 212, 191, 0.16);
@@ -754,43 +694,6 @@ const themeCss = `
 `;
 
 // ---------------------------------------------------------------------------
-// Theme toggle (auto / light / dark)
-// ---------------------------------------------------------------------------
-
-export function ThemeToggle({
-  mode,
-  setMode,
-}: {
-  mode: WkThemeMode;
-  setMode: (m: WkThemeMode) => void;
-}) {
-  const cycle: Record<WkThemeMode, WkThemeMode> = {
-    auto: 'light',
-    light: 'dark',
-    dark: 'auto',
-  };
-  const label =
-    mode === 'auto' ? 'System theme' : mode === 'light' ? 'Light theme' : 'Dark theme';
-  const Icon = mode === 'dark' ? Moon : mode === 'light' ? Sun : Sparkles;
-  return (
-    <button
-      type="button"
-      onClick={() => setMode(cycle[mode])}
-      className="inline-flex h-9 w-9 items-center justify-center rounded-full"
-      style={{
-        color: 'var(--wk-text-soft)',
-        border: '1px solid var(--wk-line)',
-        backgroundColor: 'var(--wk-bg-raised)',
-      }}
-      title={`${label} · click to switch`}
-      aria-label={label}
-    >
-      <Icon className="h-4 w-4" />
-    </button>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Primary submit button with the "sheen on hover" interaction
 // ---------------------------------------------------------------------------
 
@@ -840,33 +743,12 @@ export type WkAuthShellProps = {
   size?: 'sm' | 'md' | 'lg' | 'xl';
 };
 
-/**
- * Simple hook that exposes the current theme mode + a setter, persisted in
- * localStorage so the chosen theme stays stable across the auth flow.
- */
-export function useWkThemeMode(): [WkThemeMode, (m: WkThemeMode) => void] {
-  const [mode, setMode] = useState<WkThemeMode>('auto');
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem('wk-theme-mode') as WkThemeMode | null;
-      if (saved === 'light' || saved === 'dark' || saved === 'auto') setMode(saved);
-    } catch {}
-  }, []);
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('wk-theme-mode', mode);
-    } catch {}
-  }, [mode]);
-  return [mode, setMode];
-}
-
 export function WkAuthShell({
   children,
   aside,
   hideBackLink,
   size = 'sm',
 }: WkAuthShellProps) {
-  const [mode, setMode] = useWkThemeMode();
 
   const widthCls =
     size === 'xl'
@@ -882,7 +764,6 @@ export function WkAuthShell({
       <style dangerouslySetInnerHTML={{ __html: themeCss }} />
       <div
         className="wk wk-auth-canvas h-screen overflow-hidden font-sans antialiased"
-        data-wk-force={mode === 'auto' ? undefined : mode}
       >
         <div className="flex h-full flex-col lg:flex-row">
           {/* Optional hero aside — only shown on large screens. Scrolls
@@ -896,7 +777,7 @@ export function WkAuthShell({
 
           <div className="flex min-h-0 flex-1 flex-col">
             {/* Top bar: logo + back + theme toggle — stays pinned */}
-            <header className="flex flex-none items-center justify-between px-4 py-4 sm:px-8">
+            <header className="wk-site-header flex flex-none items-center justify-between px-4 py-4 sm:px-8">
               <Logo className="!text-[color:var(--wk-text)]" />
               <div className="flex items-center gap-2">
                 {!hideBackLink ? (
@@ -913,7 +794,7 @@ export function WkAuthShell({
                     <span>Home</span>
                   </Link>
                 ) : null}
-                <ThemeToggle mode={mode} setMode={setMode} />
+                <ThemeToggle />
               </div>
             </header>
 
@@ -939,7 +820,7 @@ export function WkAuthShell({
             </main>
 
             <footer
-              className="flex-none px-4 py-4 text-center text-xs sm:px-8"
+              className="wk-dark-bar flex-none px-4 py-4 text-center text-xs sm:px-8"
               style={{ color: 'var(--wk-text-muted)' }}
             >
               © {new Date().getFullYear()} SeaJourney · Digital sea service records

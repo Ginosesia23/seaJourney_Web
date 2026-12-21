@@ -20,6 +20,7 @@ import { useUser, useSupabase } from '@/supabase';
 import { useCollection, useDoc } from '@/supabase/database';
 import { getVesselAssignments, createVesselAssignment, updateVesselAssignment, updateUserProfile, deleteVesselStateLogs, deleteStateLogsOutsideAssignmentRange, getVesselStateLogs } from '@/supabase/database/queries';
 import type { Vessel, VesselAssignment, UserProfile, StateLog } from '@/lib/types';
+import { crewVesselLimit } from '@/supabase/database/subscription-helpers';
 import { UnifiedVesselSearchPicker } from '@/components/dashboard/unified-vessel-search-picker';
 import { VesselHistoryCard } from '@/components/dashboard/vessel-history-card';
 import { useToast } from '@/hooks/use-toast';
@@ -97,6 +98,13 @@ export default function VesselHistoryPage() {
   const isCrewMember = useMemo(() => {
     return userProfile?.role !== 'vessel';
   }, [userProfile?.role]);
+
+  const vesselLimit = crewVesselLimit(userProfileRaw);
+  const assignedVesselCount = useMemo(
+    () => new Set(assignments.map((assignment) => assignment.vesselId)).size,
+    [assignments],
+  );
+  const canAddVessel = vesselLimit == null || assignedVesselCount < vesselLimit;
 
   // Fetch all vessels
   const { data: vessels, isLoading: isLoadingVessels } = useCollection<Vessel>(
@@ -234,6 +242,14 @@ export default function VesselHistoryPage() {
 
   // Handle opening add dialog
   const handleOpenAddDialog = () => {
+    if (!canAddVessel) {
+      toast({
+        title: 'Vessel limit reached',
+        description: 'Crew Free includes up to 3 vessels. Upgrade to Crew Paid to add another vessel.',
+        variant: 'destructive',
+      });
+      return;
+    }
     setNewAssignmentVesselId('');
     setNewAssignmentStartDate('');
     setNewAssignmentEndDate('');
@@ -460,6 +476,18 @@ export default function VesselHistoryPage() {
 
   // Handle adding new assignment
   const handleAddAssignment = async () => {
+    const alreadyAssigned = assignments.some(
+      (assignment) => assignment.vesselId === newAssignmentVesselId,
+    );
+    if (!canAddVessel && !alreadyAssigned) {
+      toast({
+        title: 'Vessel limit reached',
+        description: 'Crew Free includes up to 3 vessels. Upgrade to Crew Paid to add another vessel.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
     if (!user?.id || !newAssignmentVesselId || !startYear || !startMonth || !startDay) {
       toast({
         title: 'Missing Information',
@@ -816,7 +844,7 @@ export default function VesselHistoryPage() {
               </p>
             </div>
           </div>
-          <Button onClick={handleOpenAddDialog} className="rounded-xl shrink-0">
+          <Button onClick={handleOpenAddDialog} className="rounded-xl shrink-0" disabled={!canAddVessel}>
             <Plus className="h-4 w-4 mr-2" />
             Add Assignment
           </Button>
@@ -841,7 +869,7 @@ export default function VesselHistoryPage() {
                 Add your first assignment to start building your sea-time record across vessels.
               </p>
             </div>
-            <Button onClick={handleOpenAddDialog} className="rounded-xl mt-2">
+            <Button onClick={handleOpenAddDialog} className="rounded-xl mt-2" disabled={!canAddVessel}>
               <Plus className="h-4 w-4 mr-2" />
               Add Assignment
             </Button>

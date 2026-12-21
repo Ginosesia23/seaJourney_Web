@@ -1,22 +1,34 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useUser, useSupabase } from '@/supabase';
-import { useDoc } from '@/supabase/database';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Input } from '@/components/ui/input';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { differenceInDays, format, parseISO, startOfDay } from 'date-fns';
+import {
+  ArrowRightLeft,
+  ArrowUpRight,
+  CreditCard,
+  Loader2,
+  MoreHorizontal,
+  Search,
+  Users,
+} from 'lucide-react';
+
+import { DashboardHeader } from '@/components/dashboard/dashboard-home-ui';
+import {
+  AdminManualPlanDialog,
+  AdminStripePlanDialog,
+  type AdminManageAccount,
+} from '@/components/admin/admin-subscription-dialogs';
 import { Button } from '@/components/ui/button';
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -25,37 +37,41 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
-  CreditCard,
-  Loader2,
-  Search,
-  ChevronsUpDown,
-  Calendar,
-  AlertTriangle,
-  Users,
-} from 'lucide-react';
-import type { UserProfile } from '@/lib/types';
-import { useRouter } from 'next/navigation';
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
-import { format } from 'date-fns';
+import {
+  formatAdminBillingDate,
+  normalizeAdminBillingStatus,
+  type AdminPlanPrice,
+} from '@/lib/admin/account-format';
+import {
+  MANUAL_CREW_TIERS,
+  MANUAL_VESSEL_TIERS,
+  defaultTierForAdminRole,
+  normalizeAdminRole,
+  normalizeAdminStatus,
+} from '@/lib/admin/manual-subscription';
+import { formatSubscriptionTierLabel } from '@/lib/subscription-tier-labels';
+import { cn } from '@/lib/utils';
+import { useSupabase, useUser } from '@/supabase';
+import { useDoc } from '@/supabase/database';
+import type { UserProfile } from '@/lib/types';
 
-interface CrewPrice {
-  id: string;
-  tier: string;
-  nickname: string | null;
-  amount: number | null;
-  currency: string;
-  interval: string | null;
-  intervalCount: number;
-  productName: string | null;
-}
-
-interface CrewSubRow {
+type CrewAccountRow = {
   id: string;
   firstName: string;
   lastName: string;
@@ -70,129 +86,71 @@ interface CrewSubRow {
   cancelAtPeriodEnd: boolean | null;
   pendingSubscriptionTier: string | null;
   pendingChangeEffectiveAt: string | null;
+  vesselName: string | null;
+  lastSignInAt: string | null;
+  daysSinceLastLogin: number | null;
+  isTesting: boolean;
+  emailConfirmed: boolean | null;
+  isDisabled: boolean | null;
+};
+
+function displayName(row: Pick<CrewAccountRow, 'firstName' | 'lastName' | 'username' | 'email'>) {
+  return `${row.firstName} ${row.lastName}`.trim() || row.username || row.email || 'Account';
 }
 
-// Tiers an admin may manually assign via this page. Note: 'vessel_linked' is
-// intentionally NOT here — those rows are only created by the vessel-roles
-// invite flow and shouldn't be hand-assigned. They will still RENDER (e.g.
-// in the table and the summary) using formatTierName.
-const MANUAL_CREW_TIERS = [
-  { value: 'free', label: 'Free' },
-  { value: 'crew_limited', label: 'Crew limited' },
-  { value: 'standard', label: 'Standard' },
-  { value: 'premium', label: 'Premium' },
-] as const;
-
-const MANUAL_VESSEL_TIERS = [
-  { value: 'free', label: 'Free' },
-  { value: 'vessel_lite', label: 'Vessel Standard' },
-  { value: 'vessel_basic', label: 'Vessel Premium' },
-  { value: 'vessel_pro', label: 'Vessel Professional' },
-  { value: 'vessel_fleet', label: 'Vessel Fleet' },
-] as const;
-
-const MANUAL_ROLES = [
-  { value: 'crew', label: 'Crew' },
-  { value: 'captain', label: 'Captain' },
-  { value: 'vessel', label: 'Vessel' },
-] as const;
-
-const MANUAL_STATUSES = [
-  { value: 'active', label: 'Active' },
-  { value: 'inactive', label: 'Inactive' },
-  { value: 'past-due', label: 'Past due' },
-] as const;
-
-/** Display order for plan summary; unknown tiers append after. */
-const SUMMARY_TIER_ORDER = [
-  'free',
-  'crew_limited',
-  'vessel_linked',
-  'standard',
-  'premium',
-] as const;
-
-function formatTierName(tier: string) {
-  if (!tier || tier === 'free') return 'Free';
-  if (tier === 'crew_limited') return 'Crew Limited';
-  if (tier === 'vessel_linked') return 'Vessel Linked';
-  if (tier === 'vessel_lite') return 'Vessel Standard';
-  if (tier === 'vessel_basic') return 'Vessel Premium';
-  if (tier === 'vessel_pro') return 'Vessel Professional';
-  if (tier === 'vessel_fleet') return 'Vessel Fleet';
-  const cleaned = tier.replace(/^(sj_|sea_journey_)/i, '').trim();
-  return cleaned
-    .split('_')
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-    .join(' ');
+function statusClass(status: string) {
+  const value = normalizeAdminBillingStatus(status);
+  if (value === 'active') return 'text-emerald-600';
+  if (value === 'past-due') return 'text-amber-600';
+  return 'text-muted-foreground';
 }
 
-function formatBillingDate(iso: string | null): string {
-  if (!iso) return '—';
-  try {
-    return format(new Date(iso), 'dd MMM yyyy');
-  } catch {
-    return '—';
-  }
-}
-
-function statusBadgeClass(status: string): string {
-  const s = (status || '').toLowerCase().replace(/_/g, '-');
-  if (s === 'active') {
-    return 'bg-emerald-500/10 text-emerald-800 border-emerald-500/25 dark:text-emerald-300';
-  }
-  if (s === 'past-due') {
-    return 'bg-amber-500/10 text-amber-900 border-amber-500/25 dark:text-amber-200';
-  }
-  return 'font-normal text-muted-foreground';
-}
-
-export default function CrewSubscriptionsPage() {
+export default function CrewAccountsPage() {
   const { user } = useUser();
   const { supabase } = useSupabase();
   const router = useRouter();
   const { toast } = useToast();
-  const [rows, setRows] = useState<CrewSubRow[]>([]);
-  const [prices, setPrices] = useState<CrewPrice[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isPricesLoading, setIsPricesLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [savingUserId, setSavingUserId] = useState<string | null>(null);
-  const [stripeDialogRow, setStripeDialogRow] = useState<CrewSubRow | null>(null);
-  const [manualDialogRow, setManualDialogRow] = useState<CrewSubRow | null>(null);
-  const [manualRole, setManualRole] = useState<string>('crew');
-  const [manualTier, setManualTier] = useState<string>('free');
-  const [manualStatus, setManualStatus] = useState<string>('inactive');
-
-  const manualTierOptions = useMemo(
-    () => (manualRole === 'vessel' ? MANUAL_VESSEL_TIERS : MANUAL_CREW_TIERS),
-    [manualRole],
+  const { data: userProfileRaw, isLoading: isLoadingProfile } = useDoc<UserProfile>(
+    'users',
+    user?.id,
   );
-
-  const { data: userProfileRaw, isLoading: isLoadingProfile } = useDoc<UserProfile>('users', user?.id);
 
   const userProfile = useMemo(() => {
     if (!userProfileRaw) return null;
-    const role = (userProfileRaw as any).role || userProfileRaw.role || 'crew';
+    const role = (userProfileRaw as { role?: string }).role || userProfileRaw.role || 'crew';
     return { ...userProfileRaw, role } as UserProfile;
   }, [userProfileRaw]);
-
   const isAdmin = userProfile?.role === 'admin';
 
   useEffect(() => {
-    if (!isLoadingProfile && userProfile && !isAdmin) {
-      router.push('/dashboard');
-    }
+    if (!isLoadingProfile && userProfile && !isAdmin) router.push('/dashboard');
   }, [isAdmin, isLoadingProfile, userProfile, router]);
 
+  const [rows, setRows] = useState<CrewAccountRow[]>([]);
+  const [prices, setPrices] = useState<AdminPlanPrice[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isPricesLoading, setIsPricesLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [planFilter, setPlanFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [verificationFilter, setVerificationFilter] = useState('all');
+  const [testingFilter, setTestingFilter] = useState('all');
+  const [sortBy, setSortBy] = useState<'name' | 'lastLogin' | 'nextPayment'>('lastLogin');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [savingUserId, setSavingUserId] = useState<string | null>(null);
+  const [stripeAccount, setStripeAccount] = useState<AdminManageAccount | null>(null);
+  const [manualAccount, setManualAccount] = useState<AdminManageAccount | null>(null);
+  const [manualRole, setManualRole] = useState('crew');
+  const [manualTier, setManualTier] = useState('free');
+  const [manualStatus, setManualStatus] = useState('inactive');
+
   const authFetch = useCallback(
-    async (url: string, init: RequestInit) => {
+    async (url: string, init: RequestInit = {}) => {
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      if (!session?.access_token) {
-        throw new Error('Not signed in');
-      }
+      if (!session?.access_token) throw new Error('Not signed in');
       return fetch(url, {
         ...init,
         headers: {
@@ -204,68 +162,135 @@ export default function CrewSubscriptionsPage() {
     [supabase],
   );
 
-  const fetchCrew = useCallback(async () => {
+  const loadAccounts = useCallback(async () => {
     if (!isAdmin) return;
     setIsLoading(true);
     try {
       const { data, error } = await supabase
         .from('users')
         .select(
-          'id, email, first_name, last_name, username, role, subscription_tier, subscription_status, stripe_customer_id, stripe_subscription_id, current_period_end, cancel_at_period_end, pending_subscription_tier, pending_change_effective_at',
+          'id, email, first_name, last_name, username, role, subscription_tier, subscription_status, stripe_customer_id, stripe_subscription_id, current_period_end, cancel_at_period_end, pending_subscription_tier, pending_change_effective_at, active_vessel_id, last_sign_in_at, is_testing',
         )
-        .in('role', ['crew', 'captain'])
+        .in('role', ['crew', 'captain', 'admin'])
         .order('created_at', { ascending: false });
 
       if (error) {
-        console.error('[CREW SUBSCRIPTIONS]', error);
         toast({
           variant: 'destructive',
-          title: 'Could not load crew',
+          title: 'Could not load crew accounts',
           description: error.message,
         });
         setRows([]);
         return;
       }
 
-      setRows(
-        (data || []).map((u: any) => ({
-          id: u.id,
-          firstName: u.first_name || '',
-          lastName: u.last_name || '',
-          username: u.username || '',
-          email: u.email || '',
-          role: u.role || 'crew',
-          subscriptionTier: (u.subscription_tier || 'free').toLowerCase(),
-          subscriptionStatus: (u.subscription_status || 'inactive')
-            .toLowerCase()
-            .replace(/_/g, '-'),
-          stripeCustomerId: u.stripe_customer_id || null,
-          stripeSubscriptionId: u.stripe_subscription_id || null,
-          currentPeriodEnd: u.current_period_end || null,
-          cancelAtPeriodEnd: u.cancel_at_period_end ?? null,
-          pendingSubscriptionTier: u.pending_subscription_tier || null,
-          pendingChangeEffectiveAt: u.pending_change_effective_at || null,
-        })),
+      const today = startOfDay(new Date());
+      const todayIso = format(today, 'yyyy-MM-dd');
+      const userIds = (data || []).map((row) => row.id as string);
+      const vesselIdByUser = new Map<string, string>();
+
+      if (userIds.length > 0) {
+        const { data: assignments } = await supabase
+          .from('vessel_assignments')
+          .select('user_id, vessel_id, start_date, end_date')
+          .in('user_id', userIds)
+          .or(`end_date.is.null,end_date.gte.${todayIso}`)
+          .order('start_date', { ascending: false });
+        for (const assignment of assignments ?? []) {
+          const userId = assignment.user_id as string;
+          const vesselId = assignment.vessel_id as string | null;
+          if (!userId || !vesselId || vesselIdByUser.has(userId)) continue;
+          vesselIdByUser.set(userId, vesselId);
+        }
+      }
+
+      const vesselIds = Array.from(
+        new Set([
+          ...vesselIdByUser.values(),
+          ...(data || [])
+            .map((row) => row.active_vessel_id as string | null)
+            .filter((id): id is string => !!id),
+        ]),
       );
+      const vesselNameById = new Map<string, string>();
+      if (vesselIds.length > 0) {
+        const { data: vessels } = await supabase
+          .from('vessels_public_identity')
+          .select('id, name')
+          .in('id', vesselIds);
+        for (const vessel of vessels ?? []) {
+          if (vessel.id && vessel.name) {
+            vesselNameById.set(vessel.id as string, vessel.name as string);
+          }
+        }
+      }
+
+      setRows(
+        (data || []).map((row) => {
+          const lastSignInAt = (row.last_sign_in_at as string | null) ?? null;
+          const vesselId =
+            vesselIdByUser.get(row.id as string) ||
+            ((row.active_vessel_id as string | null) ?? null);
+          return {
+            id: row.id as string,
+            firstName: (row.first_name as string) || '',
+            lastName: (row.last_name as string) || '',
+            username: (row.username as string) || '',
+            email: (row.email as string) || '',
+            role: (row.role as string) || 'crew',
+            subscriptionTier: ((row.subscription_tier as string) || 'free').toLowerCase(),
+            subscriptionStatus: normalizeAdminBillingStatus(row.subscription_status as string),
+            stripeCustomerId: (row.stripe_customer_id as string) || null,
+            stripeSubscriptionId: (row.stripe_subscription_id as string) || null,
+            currentPeriodEnd: (row.current_period_end as string) || null,
+            cancelAtPeriodEnd: (row.cancel_at_period_end as boolean | null) ?? null,
+            pendingSubscriptionTier: (row.pending_subscription_tier as string) || null,
+            pendingChangeEffectiveAt: (row.pending_change_effective_at as string) || null,
+            vesselName: vesselId ? vesselNameById.get(vesselId) ?? null : null,
+            lastSignInAt,
+            daysSinceLastLogin: lastSignInAt
+              ? differenceInDays(today, new Date(lastSignInAt))
+              : null,
+            isTesting: row.is_testing === true,
+            emailConfirmed: null,
+            isDisabled: null,
+          };
+        }),
+      );
+
+      try {
+        const res = await authFetch('/api/admin/users/auth?list=all');
+        if (res.ok) {
+          const json = (await res.json()) as {
+            users: Array<{ id: string; isConfirmed: boolean; isDisabled?: boolean }>;
+          };
+          const confirmed = new Map(json.users.map((item) => [item.id, item.isConfirmed]));
+          const disabled = new Map(json.users.map((item) => [item.id, Boolean(item.isDisabled)]));
+          setRows((prev) =>
+            prev.map((row) => ({
+              ...row,
+              emailConfirmed: confirmed.has(row.id) ? confirmed.get(row.id) ?? false : row.emailConfirmed,
+              isDisabled: disabled.has(row.id) ? disabled.get(row.id) ?? false : row.isDisabled,
+            })),
+          );
+        }
+      } catch (error) {
+        console.warn('[crew accounts] auth list', error);
+      }
     } finally {
       setIsLoading(false);
     }
-  }, [isAdmin, supabase, toast]);
+  }, [authFetch, isAdmin, supabase, toast]);
 
-  const fetchPrices = useCallback(async () => {
+  const loadPrices = useCallback(async () => {
     if (!isAdmin) return;
     setIsPricesLoading(true);
     try {
-      const res = await authFetch('/api/admin/crew-subscription-prices', { method: 'GET' });
+      const res = await authFetch('/api/admin/crew-subscription-prices');
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        console.error('[CREW SUBSCRIPTIONS] prices', json);
-        setPrices([]);
-        return;
-      }
       setPrices(Array.isArray(json.prices) ? json.prices : []);
-    } catch (e) {
-      console.error('[CREW SUBSCRIPTIONS] prices', e);
+    } catch (error) {
+      console.error('[crew accounts] prices', error);
       setPrices([]);
     } finally {
       setIsPricesLoading(false);
@@ -277,90 +302,89 @@ export default function CrewSubscriptionsPage() {
       setIsLoading(false);
       return;
     }
-    void fetchCrew();
-    void fetchPrices();
-  }, [isAdmin, user?.id, fetchCrew, fetchPrices]);
+    void loadAccounts();
+    void loadPrices();
+  }, [isAdmin, user?.id, loadAccounts, loadPrices]);
 
   const filteredRows = useMemo(() => {
-    if (!searchTerm.trim()) return rows;
-    const q = searchTerm.toLowerCase();
-    return rows.filter(
-      (r) =>
-        r.firstName.toLowerCase().includes(q) ||
-        r.lastName.toLowerCase().includes(q) ||
-        r.username.toLowerCase().includes(q) ||
-        r.email.toLowerCase().includes(q),
-    );
-  }, [rows, searchTerm]);
+    const query = searchTerm.trim().toLowerCase();
+    return rows.filter((row) => {
+      if (roleFilter !== 'all' && row.role !== roleFilter) return false;
+      if (planFilter !== 'all' && row.subscriptionTier !== planFilter) return false;
+      if (statusFilter !== 'all' && row.subscriptionStatus !== statusFilter) return false;
+      if (verificationFilter === 'verified' && row.emailConfirmed !== true) return false;
+      if (verificationFilter === 'unverified' && row.emailConfirmed !== false) return false;
+      if (testingFilter === 'hide' && row.isTesting) return false;
+      if (testingFilter === 'only' && !row.isTesting) return false;
+      if (!query) return true;
+      return [row.firstName, row.lastName, row.username, row.email, row.vesselName ?? '']
+        .join(' ')
+        .toLowerCase()
+        .includes(query);
+    }).sort((a, b) => {
+      if (sortBy === 'name') {
+        return displayName(a).localeCompare(displayName(b));
+      }
+      if (sortBy === 'nextPayment') {
+        if (!a.currentPeriodEnd && !b.currentPeriodEnd) return 0;
+        if (!a.currentPeriodEnd) return 1;
+        if (!b.currentPeriodEnd) return -1;
+        return a.currentPeriodEnd.localeCompare(b.currentPeriodEnd);
+      }
+      if (a.daysSinceLastLogin == null && b.daysSinceLastLogin == null) return 0;
+      if (a.daysSinceLastLogin == null) return 1;
+      if (b.daysSinceLastLogin == null) return -1;
+      return a.daysSinceLastLogin - b.daysSinceLastLogin;
+    });
+  }, [
+    rows,
+    searchTerm,
+    roleFilter,
+    planFilter,
+    statusFilter,
+    verificationFilter,
+    testingFilter,
+    sortBy,
+  ]);
 
-  const planSummary = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const r of rows) {
-      const t = (r.subscriptionTier || 'free').toLowerCase();
-      counts.set(t, (counts.get(t) || 0) + 1);
-    }
-    const ordered: { tier: string; count: number }[] = [];
-    const seen = new Set<string>();
-    for (const t of SUMMARY_TIER_ORDER) {
-      const c = counts.get(t) ?? 0;
-      ordered.push({ tier: t, count: c });
-      seen.add(t);
-    }
-    const extras = [...counts.keys()]
-      .filter((k) => !seen.has(k))
-      .sort();
-    for (const t of extras) {
-      ordered.push({ tier: t, count: counts.get(t) || 0 });
-    }
-    return { ordered, total: rows.length };
+  const stats = useMemo(() => {
+    const paid = rows.filter((row) =>
+      ['premium', 'standard', 'professional', 'pro'].includes(row.subscriptionTier),
+    ).length;
+    const pastDue = rows.filter((row) => row.subscriptionStatus === 'past-due').length;
+    const cancelling = rows.filter((row) => row.cancelAtPeriodEnd).length;
+    return { total: rows.length, paid, pastDue, cancelling };
   }, [rows]);
 
-  const openManualDialog = (r: CrewSubRow) => {
-    const role =
-      r.role === 'captain' || r.role === 'vessel' || r.role === 'crew'
-        ? r.role
-        : 'crew';
+  const selected = rows.find((row) => row.id === selectedId) ?? null;
+
+  const toManageAccount = (row: CrewAccountRow): AdminManageAccount => ({
+    id: row.id,
+    name: displayName(row),
+    email: row.email,
+    role: row.role,
+    subscriptionTier: row.subscriptionTier,
+    subscriptionStatus: row.subscriptionStatus,
+    stripeSubscriptionId: row.stripeSubscriptionId,
+  });
+
+  const openManual = (row: CrewAccountRow) => {
+    const role = normalizeAdminRole(row.role);
     setManualRole(role);
-    const tier = (r.subscriptionTier || 'free').toLowerCase();
-    const tierOptions = role === 'vessel' ? MANUAL_VESSEL_TIERS : MANUAL_CREW_TIERS;
-    setManualTier(
-      tierOptions.some((m) => m.value === tier)
-        ? tier
-        : role === 'vessel'
-          ? 'vessel_lite'
-          : 'free',
-    );
-    const st = (r.subscriptionStatus || 'inactive').replace(/_/g, '-');
-    setManualStatus(MANUAL_STATUSES.some((s) => s.value === st) ? st : 'inactive');
-    setManualDialogRow(r);
+    setManualTier(defaultTierForAdminRole(role, row.subscriptionTier));
+    setManualStatus(normalizeAdminStatus(row.subscriptionStatus));
+    setManualAccount(toManageAccount(row));
   };
 
-  const onManualRoleChange = (nextRole: string) => {
-    setManualRole(nextRole);
-    const tierOptions =
-      nextRole === 'vessel' ? MANUAL_VESSEL_TIERS : MANUAL_CREW_TIERS;
-    // If current tier isn't valid for the new role, pick a sensible default.
-    if (!tierOptions.some((t) => t.value === manualTier)) {
-      setManualTier(nextRole === 'vessel' ? 'vessel_lite' : 'free');
-    }
-  };
-
-  const applyStripePlan = async (row: CrewSubRow, priceId: string) => {
-    if (!row.stripeSubscriptionId) {
-      toast({
-        variant: 'destructive',
-        title: 'No Stripe subscription',
-        description: 'Use manual tier for this member or they can subscribe in the app.',
-      });
-      return;
-    }
-    setSavingUserId(row.id);
+  const applyStripePlan = async (priceId: string) => {
+    if (!stripeAccount) return;
+    setSavingUserId(stripeAccount.id);
     try {
       const res = await authFetch('/api/admin/users/crew-subscription', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: row.id,
+          userId: stripeAccount.id,
           action: 'stripe_plan',
           priceId,
         }),
@@ -374,27 +398,25 @@ export default function CrewSubscriptionsPage() {
         });
         return;
       }
-      if (json.mode === 'upgrade_applied' && json.invoice?.hosted_invoice_url) {
-        toast({
-          title: 'Upgrade applied',
-          description: 'Open the invoice if payment is required.',
-        });
-      } else if (json.mode === 'downgrade_scheduled') {
-        toast({
-          title: 'Downgrade scheduled',
-          description: 'Takes effect on the next billing date.',
-        });
-      } else {
-        toast({ title: 'Saved', description: json.message || 'Subscription updated.' });
-      }
-      setStripeDialogRow(null);
-      await fetchCrew();
-    } catch (e) {
-      console.error(e);
+      toast({
+        title:
+          json.mode === 'upgrade_applied'
+            ? 'Upgrade applied'
+            : json.mode === 'downgrade_scheduled'
+              ? 'Downgrade scheduled'
+              : 'Plan updated',
+        description:
+          json.mode === 'downgrade_scheduled'
+            ? 'The new plan starts on the next billing date.'
+            : json.message || 'Subscription updated.',
+      });
+      setStripeAccount(null);
+      await loadAccounts();
+    } catch (error) {
       toast({
         variant: 'destructive',
         title: 'Request failed',
-        description: e instanceof Error ? e.message : 'Unknown error',
+        description: error instanceof Error ? error.message : 'Unknown error',
       });
     } finally {
       setSavingUserId(null);
@@ -402,14 +424,14 @@ export default function CrewSubscriptionsPage() {
   };
 
   const applyManual = async () => {
-    if (!manualDialogRow) return;
-    setSavingUserId(manualDialogRow.id);
+    if (!manualAccount) return;
+    setSavingUserId(manualAccount.id);
     try {
       const res = await authFetch('/api/admin/users/crew-subscription', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: manualDialogRow.id,
+          userId: manualAccount.id,
           action: 'manual',
           role: manualRole,
           subscriptionTier: manualTier,
@@ -425,43 +447,25 @@ export default function CrewSubscriptionsPage() {
         });
         return;
       }
-      if (json.warning) {
-        toast({ title: 'Saved', description: json.warning });
-      } else if (json.roleChanged && manualRole === 'vessel') {
-        toast({
-          title: 'Converted to vessel',
-          description: 'Tier and status saved. Account moved to vessel type.',
-        });
-      } else {
-        toast({ title: 'Saved', description: 'Account type, tier and status updated.' });
-      }
-      setManualDialogRow(null);
-      await fetchCrew();
-    } catch (e) {
-      console.error(e);
+      toast({
+        title: 'Saved',
+        description:
+          json.warning ||
+          (json.roleChanged && manualRole === 'vessel'
+            ? 'Account converted to a vessel manager.'
+            : 'Account type, plan and status updated.'),
+      });
+      setManualAccount(null);
+      await loadAccounts();
+    } catch (error) {
       toast({
         variant: 'destructive',
         title: 'Request failed',
-        description: e instanceof Error ? e.message : 'Unknown error',
+        description: error instanceof Error ? error.message : 'Unknown error',
       });
     } finally {
       setSavingUserId(null);
     }
-  };
-
-  const priceLabel = (p: CrewPrice) => {
-    const name = formatTierName(p.tier);
-    const money =
-      p.amount != null ? `${p.currency} ${p.amount.toFixed(2)}` : '';
-    const intv =
-      p.interval === 'month'
-        ? p.intervalCount && p.intervalCount > 1
-          ? ` / ${p.intervalCount} mo`
-          : '/mo'
-        : p.interval === 'year'
-          ? '/yr'
-          : '';
-    return [name, money ? `${money}${intv}` : ''].filter(Boolean).join(' · ');
   };
 
   if (isLoadingProfile) {
@@ -473,339 +477,373 @@ export default function CrewSubscriptionsPage() {
     );
   }
 
-  if (!isAdmin) {
-    return null;
-  }
+  if (!isAdmin) return null;
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="space-y-1">
-        <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
-          <CreditCard className="h-8 w-8 text-primary" />
-          Crew subscriptions
-        </h1>
-        <p className="text-muted-foreground max-w-3xl">
-          Crew and captain accounts: plan tier, billing status, next renewal from{' '}
-          <code className="text-xs bg-muted px-1 rounded">current_period_end</code> (synced from Stripe).
-          Use <strong>Stripe plan</strong> when they have a subscription ID; use <strong>Manual</strong> to
-          set tier/status or convert an account to a vessel manager (may diverge from Stripe if they still
-          have an active subscription).
+      <DashboardHeader
+        icon={Users}
+        breadcrumb="Crew accounts"
+        title="Crew accounts"
+        description="Find crew and captain accounts, check the current plan and next payment, and change billing without leaving this page."
+        actions={
+          <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" asChild>
+            <Link href="/dashboard/users/transfer">
+              <ArrowRightLeft className="h-3.5 w-3.5" />
+              Transfer email
+            </Link>
+          </Button>
+        }
+      />
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          { label: 'Accounts', value: stats.total },
+          { label: 'Paid plans', value: stats.paid },
+          { label: 'Past due', value: stats.pastDue },
+          { label: 'Cancelling', value: stats.cancelling },
+        ].map((item) => (
+          <div key={item.label} className="rounded-md border border-border bg-muted/30 px-4 py-3">
+            <p className="text-xs text-muted-foreground">{item.label}</p>
+            <p className="mt-1 font-mono text-2xl tabular-nums">{item.value}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+        <div className="relative w-full lg:max-w-sm">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={searchTerm}
+            onChange={(event) => setSearchTerm(event.target.value)}
+            placeholder="Search name, email, vessel…"
+            className="h-8 pl-8 text-xs"
+          />
+        </div>
+        <Select value={roleFilter} onValueChange={setRoleFilter}>
+          <SelectTrigger className="h-8 w-full text-xs lg:w-[140px]">
+            <SelectValue placeholder="Role" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All roles</SelectItem>
+            <SelectItem value="crew">Crew</SelectItem>
+            <SelectItem value="captain">Captain</SelectItem>
+            <SelectItem value="admin">Admin</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={planFilter} onValueChange={setPlanFilter}>
+          <SelectTrigger className="h-8 w-full text-xs lg:w-[180px]">
+            <SelectValue placeholder="Plan" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All plans</SelectItem>
+            {MANUAL_CREW_TIERS.map((tier) => (
+              <SelectItem key={tier.value} value={tier.value}>
+                {tier.label}
+              </SelectItem>
+            ))}
+            <SelectItem value="vessel_linked">Vessel linked</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <SelectTrigger className="h-8 w-full text-xs lg:w-[150px]">
+            <SelectValue placeholder="Status" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All statuses</SelectItem>
+            <SelectItem value="active">Active</SelectItem>
+            <SelectItem value="inactive">Inactive</SelectItem>
+            <SelectItem value="past-due">Past due</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={verificationFilter} onValueChange={setVerificationFilter}>
+          <SelectTrigger className="h-8 w-full text-xs lg:w-[160px]">
+            <SelectValue placeholder="Verification" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Any verification</SelectItem>
+            <SelectItem value="verified">Verified only</SelectItem>
+            <SelectItem value="unverified">Unverified only</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={testingFilter} onValueChange={setTestingFilter}>
+          <SelectTrigger className="h-8 w-full text-xs lg:w-[150px]">
+            <SelectValue placeholder="Testing" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Any testing flag</SelectItem>
+            <SelectItem value="hide">Hide testing</SelectItem>
+            <SelectItem value="only">Testing only</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select
+          value={sortBy}
+          onValueChange={(value) => setSortBy(value as 'name' | 'lastLogin' | 'nextPayment')}
+        >
+          <SelectTrigger className="h-8 w-full text-xs lg:w-[170px]">
+            <SelectValue placeholder="Sort by" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="lastLogin">Sort: last login</SelectItem>
+            <SelectItem value="nextPayment">Sort: next payment</SelectItem>
+            <SelectItem value="name">Sort: name</SelectItem>
+          </SelectContent>
+        </Select>
+        <p className="text-xs text-muted-foreground lg:ml-auto">
+          {filteredRows.length} of {rows.length} shown
         </p>
       </div>
 
-      <div className="space-y-3">
-        <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
-          Plan summary
-        </h2>
-        {isLoading ? (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-24 w-full rounded-xl" />
-            ))}
-          </div>
-        ) : (
-          <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            <Card className="rounded-xl border bg-muted/30">
-              <CardHeader className="pb-2 pt-4 px-4">
-                <CardDescription className="text-xs font-medium">Total</CardDescription>
-                <CardTitle className="text-2xl tabular-nums flex items-center gap-2">
-                  <Users className="h-5 w-5 text-muted-foreground shrink-0" />
-                  {planSummary.total}
-                </CardTitle>
-              </CardHeader>
-            </Card>
-            {planSummary.ordered.map(({ tier, count }) => (
-              <Card key={tier} className="rounded-xl border">
-                <CardHeader className="pb-2 pt-4 px-4">
-                  <CardDescription className="text-xs font-medium line-clamp-2 leading-tight">
-                    {formatTierName(tier)}
-                  </CardDescription>
-                  <CardTitle className="text-2xl tabular-nums">{count}</CardTitle>
-                </CardHeader>
-              </Card>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <Card className="rounded-xl border">
-        <CardHeader>
-          <CardTitle>Members</CardTitle>
-          <CardDescription>
-            {rows.length} crew/captain accounts. Green status = active billing state in the app.
-          </CardDescription>
-          <div className="relative max-w-md pt-2">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              placeholder="Search name, username, email…"
-              className="pl-9"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-          </div>
-        </CardHeader>
-        <CardContent>
-          {isLoading ? (
-            <div className="flex items-center justify-center py-12 text-muted-foreground gap-2">
-              <Loader2 className="h-5 w-5 animate-spin" />
-              Loading…
-            </div>
-          ) : (
-            <div className="rounded-md border overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Member</TableHead>
-                    <TableHead>Email</TableHead>
-                    <TableHead>Role</TableHead>
-                    <TableHead>Plan</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="whitespace-nowrap">Next payment</TableHead>
-                    <TableHead>Notes</TableHead>
-                    <TableHead className="w-[72px]" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredRows.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={8} className="text-center text-muted-foreground py-8">
-                        No rows match your search.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    filteredRows.map((r) => (
-                      <TableRow key={r.id}>
-                        <TableCell className="font-medium">
-                          {[r.firstName, r.lastName].filter(Boolean).join(' ') || r.username || '—'}
-                        </TableCell>
-                        <TableCell className="text-muted-foreground text-sm max-w-[200px] truncate">
-                          {r.email || '—'}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="capitalize">
-                            {r.role}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="secondary" className="font-normal">
-                            {formatTierName(r.subscriptionTier)}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className={statusBadgeClass(r.subscriptionStatus)}>
-                            {r.subscriptionStatus}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-sm">
-                          <div className="flex items-center gap-1.5">
-                            <Calendar className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                            {formatBillingDate(r.currentPeriodEnd)}
-                          </div>
-                          {r.cancelAtPeriodEnd ? (
-                            <span className="text-xs text-amber-700 dark:text-amber-300 block mt-0.5">
-                              Cancels end of period
-                            </span>
-                          ) : null}
-                        </TableCell>
-                        <TableCell className="text-sm max-w-[220px]">
-                          {r.pendingSubscriptionTier && r.pendingChangeEffectiveAt ? (
-                            <span className="text-muted-foreground">
-                              → {formatTierName(r.pendingSubscriptionTier)} on{' '}
-                              {formatBillingDate(r.pendingChangeEffectiveAt)}
-                            </span>
-                          ) : r.stripeSubscriptionId ? (
-                            <span className="text-xs text-muted-foreground font-mono truncate block">
-                              sub…{r.stripeSubscriptionId.slice(-8)}
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground">No Stripe sub</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="icon"
-                                className="h-8 w-8 shrink-0"
-                                disabled={savingUserId === r.id}
-                                aria-label="Change subscription"
-                              >
-                                {savingUserId === r.id ? (
-                                  <Loader2 className="h-4 w-4 animate-spin" />
-                                ) : (
-                                  <ChevronsUpDown className="h-4 w-4" />
-                                )}
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem
-                                onClick={() => setStripeDialogRow(r)}
-                                disabled={!r.stripeSubscriptionId}
-                              >
-                                Change Stripe plan…
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => openManualDialog(r)}>
-                                Set role / tier manually…
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      <Dialog open={!!stripeDialogRow} onOpenChange={(o) => !o && setStripeDialogRow(null)}>
-        <DialogContent className="max-w-md max-h-[85vh] flex flex-col">
-          <DialogHeader>
-            <DialogTitle>Change Stripe plan</DialogTitle>
-            <DialogDescription>
-              {stripeDialogRow
-                ? `${[stripeDialogRow.firstName, stripeDialogRow.lastName].filter(Boolean).join(' ') || stripeDialogRow.email}`
-                : ''}
-              {stripeDialogRow && !stripeDialogRow.stripeSubscriptionId ? (
-                <span className="flex items-center gap-2 mt-2 text-destructive text-sm">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  No subscription on file — use manual tier instead.
-                </span>
-              ) : null}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="overflow-y-auto flex-1 space-y-2 pr-1">
-            {isPricesLoading ? (
-              <div className="flex justify-center py-8">
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              </div>
-            ) : prices.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No Stripe prices loaded. Check STRIPE_SUBSCRIPTION_PRODUCT_ID and API logs.
-              </p>
+      <div className="overflow-hidden rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Account</TableHead>
+              <TableHead>Plan</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Next payment</TableHead>
+              <TableHead className="hidden lg:table-cell">Vessel</TableHead>
+              <TableHead className="hidden md:table-cell">Last sign in</TableHead>
+              <TableHead className="w-10" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? (
+              <TableRow>
+                <TableCell colSpan={7} className="h-32 text-center text-sm text-muted-foreground">
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Loading crew accounts…
+                  </span>
+                </TableCell>
+              </TableRow>
+            ) : filteredRows.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={7} className="h-32 text-center text-sm text-muted-foreground">
+                  No crew accounts match these filters.
+                </TableCell>
+              </TableRow>
             ) : (
-              prices.map((p) => (
-                <Button
-                  key={p.id}
-                  type="button"
-                  variant="outline"
-                  className="w-full justify-start h-auto py-3 px-3 text-left font-normal"
-                  disabled={!stripeDialogRow?.stripeSubscriptionId || savingUserId === stripeDialogRow?.id}
-                  onClick={() => stripeDialogRow && void applyStripePlan(stripeDialogRow, p.id)}
+              filteredRows.map((row) => (
+                <TableRow
+                  key={row.id}
+                  className="cursor-pointer"
+                  onClick={() => setSelectedId(row.id)}
                 >
-                  <span className="text-sm">{priceLabel(p)}</span>
-                </Button>
+                  <TableCell>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-medium">{displayName(row)}</span>
+                        <span className="rounded border px-1 text-[10px] capitalize text-muted-foreground">
+                          {row.role}
+                        </span>
+                        {row.isTesting ? (
+                          <span className="rounded border border-amber-500/40 px-1 text-[10px] text-amber-700">
+                            Testing
+                          </span>
+                        ) : null}
+                        {row.isDisabled ? (
+                          <span className="rounded border border-destructive/40 px-1 text-[10px] text-destructive">
+                            Disabled
+                          </span>
+                        ) : null}
+                        {row.emailConfirmed === false ? (
+                          <span className="rounded border px-1 text-[10px] text-muted-foreground">
+                            Unverified
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="truncate text-xs text-muted-foreground">{row.email}</p>
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    {formatSubscriptionTierLabel(row.subscriptionTier)}
+                  </TableCell>
+                  <TableCell className={cn('text-sm capitalize', statusClass(row.subscriptionStatus))}>
+                    {row.subscriptionStatus}
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    <div>{formatAdminBillingDate(row.currentPeriodEnd)}</div>
+                    {row.cancelAtPeriodEnd ? (
+                      <div className="text-xs text-amber-700">Cancels at period end</div>
+                    ) : null}
+                    {row.pendingSubscriptionTier && row.pendingChangeEffectiveAt ? (
+                      <div className="text-xs text-muted-foreground">
+                        → {formatSubscriptionTierLabel(row.pendingSubscriptionTier)} on{' '}
+                        {formatAdminBillingDate(row.pendingChangeEffectiveAt)}
+                      </div>
+                    ) : null}
+                  </TableCell>
+                  <TableCell className="hidden text-sm lg:table-cell">
+                    {row.vesselName || '—'}
+                  </TableCell>
+                  <TableCell className="hidden text-sm md:table-cell">
+                    {row.lastSignInAt
+                      ? `${format(parseISO(row.lastSignInAt), 'd MMM yyyy')}${
+                          row.daysSinceLastLogin != null ? ` · ${row.daysSinceLastLogin}d ago` : ''
+                        }`
+                      : 'Never'}
+                  </TableCell>
+                  <TableCell onClick={(event) => event.stopPropagation()}>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8"
+                          disabled={savingUserId === row.id}
+                          aria-label="Manage account"
+                        >
+                          {savingUserId === row.id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <MoreHorizontal className="h-4 w-4" />
+                          )}
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onClick={() => setSelectedId(row.id)}>
+                          View details
+                        </DropdownMenuItem>
+                        <DropdownMenuItem asChild>
+                          <Link href={`/dashboard/users/${row.id}`}>Open full profile</Link>
+                        </DropdownMenuItem>
+                        {row.role !== 'admin' ? (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              disabled={!row.stripeSubscriptionId}
+                              onClick={() => setStripeAccount(toManageAccount(row))}
+                            >
+                              Change Stripe plan
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => openManual(row)}>
+                              Set plan manually
+                            </DropdownMenuItem>
+                          </>
+                        ) : null}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </TableCell>
+                </TableRow>
               ))
             )}
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => setStripeDialogRow(null)}>
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </TableBody>
+        </Table>
+      </div>
 
-      <Dialog open={!!manualDialogRow} onOpenChange={(o) => !o && setManualDialogRow(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Account type, tier &amp; status</DialogTitle>
-            <DialogDescription>
-              Writes directly to the database. Switch account type to{' '}
-              <strong>Vessel</strong> to turn a crew/captain into a vessel manager, then assign a
-              vessel plan. Stripe will still charge the old plan unless you change or cancel it in
-              Stripe.
-            </DialogDescription>
-            {manualDialogRow &&
-            manualRole !== 'vessel' &&
-            !MANUAL_CREW_TIERS.some(
-              (m) => m.value === (manualDialogRow.subscriptionTier || '').toLowerCase(),
-            ) ? (
-              <p className="text-sm text-amber-700 dark:text-amber-300 pt-2">
-                Current tier in database:{' '}
-                <strong>{formatTierName(manualDialogRow.subscriptionTier)}</strong> (legacy). Choose a
-                tier below and save to align with plans you offer.
-              </p>
-            ) : null}
-            {manualRole === 'vessel' && manualDialogRow?.role !== 'vessel' ? (
-              <p className="text-sm text-amber-700 dark:text-amber-300 pt-2">
-                Saving will convert this account to a vessel manager and remove it from this list.
-                They will need a vessel linked afterward (Vessel subscriptions).
-              </p>
-            ) : null}
-          </DialogHeader>
-          <div className="grid gap-4 py-2">
-            <div className="space-y-2">
-              <p className="text-sm font-medium">Account type</p>
-              <Select value={manualRole} onValueChange={onManualRoleChange}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {MANUAL_ROLES.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>
-                      {r.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <p className="text-sm font-medium">Tier</p>
-              <Select value={manualTier} onValueChange={setManualTier}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {manualTierOptions.map((t) => (
-                    <SelectItem key={t.value} value={t.value}>
-                      {t.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <p className="text-sm font-medium">Status</p>
-              <Select value={manualStatus} onValueChange={setManualStatus}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {MANUAL_STATUSES.map((s) => (
-                    <SelectItem key={s.value} value={s.value}>
-                      {s.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => setManualDialogRow(null)}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              onClick={() => void applyManual()}
-              disabled={savingUserId === manualDialogRow?.id}
-            >
-              {savingUserId === manualDialogRow?.id ? (
-                <>
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  Saving…
-                </>
-              ) : (
-                'Save'
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <Sheet open={!!selected} onOpenChange={(open) => !open && setSelectedId(null)}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+          {selected ? (
+            <>
+              <SheetHeader>
+                <SheetTitle>{displayName(selected)}</SheetTitle>
+                <SheetDescription>{selected.email}</SheetDescription>
+              </SheetHeader>
+              <div className="mt-6 space-y-5">
+                <dl className="grid grid-cols-2 gap-3 text-sm">
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Role</dt>
+                    <dd className="capitalize">{selected.role}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Plan</dt>
+                    <dd>{formatSubscriptionTierLabel(selected.subscriptionTier)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Status</dt>
+                    <dd className={cn('capitalize', statusClass(selected.subscriptionStatus))}>
+                      {selected.subscriptionStatus}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Next payment</dt>
+                    <dd>{formatAdminBillingDate(selected.currentPeriodEnd)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Vessel</dt>
+                    <dd>{selected.vesselName || '—'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Verified</dt>
+                    <dd>
+                      {selected.emailConfirmed == null
+                        ? '…'
+                        : selected.emailConfirmed
+                          ? 'Yes'
+                          : 'No'}
+                    </dd>
+                  </div>
+                </dl>
+                {selected.cancelAtPeriodEnd ? (
+                  <p className="text-sm text-amber-700">This plan cancels at the end of the period.</p>
+                ) : null}
+                {selected.pendingSubscriptionTier && selected.pendingChangeEffectiveAt ? (
+                  <p className="text-sm text-muted-foreground">
+                    Scheduled change to {formatSubscriptionTierLabel(selected.pendingSubscriptionTier)} on{' '}
+                    {formatAdminBillingDate(selected.pendingChangeEffectiveAt)}.
+                  </p>
+                ) : null}
+                <div className="space-y-1 text-xs text-muted-foreground">
+                  <p>Customer: {selected.stripeCustomerId || '—'}</p>
+                  <p>Subscription: {selected.stripeSubscriptionId || '—'}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {selected.role !== 'admin' ? (
+                    <>
+                      <Button
+                        size="sm"
+                        disabled={!selected.stripeSubscriptionId}
+                        onClick={() => setStripeAccount(toManageAccount(selected))}
+                      >
+                        <CreditCard className="mr-1.5 h-3.5 w-3.5" />
+                        Change Stripe plan
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => openManual(selected)}>
+                        Set plan manually
+                      </Button>
+                    </>
+                  ) : null}
+                  <Button size="sm" variant="outline" asChild>
+                    <Link href={`/dashboard/users/${selected.id}`}>
+                      Open full profile
+                      <ArrowUpRight className="ml-1.5 h-3.5 w-3.5" />
+                    </Link>
+                  </Button>
+                </div>
+              </div>
+            </>
+          ) : null}
+        </SheetContent>
+      </Sheet>
+
+      <AdminStripePlanDialog
+        account={stripeAccount}
+        prices={prices}
+        pricesLoading={isPricesLoading}
+        saving={!!savingUserId}
+        onClose={() => setStripeAccount(null)}
+        onSelectPrice={(priceId) => void applyStripePlan(priceId)}
+      />
+      <AdminManualPlanDialog
+        account={manualAccount}
+        role={manualRole}
+        tier={manualTier}
+        status={manualStatus}
+        saving={!!savingUserId}
+        onRoleChange={(role) => {
+          setManualRole(role);
+          const options = role === 'vessel' ? MANUAL_VESSEL_TIERS : MANUAL_CREW_TIERS;
+          if (!options.some((item) => item.value === manualTier)) {
+            setManualTier(defaultTierForAdminRole(role, manualTier));
+          }
+        }}
+        onTierChange={setManualTier}
+        onStatusChange={setManualStatus}
+        onClose={() => setManualAccount(null)}
+        onSave={() => void applyManual()}
+      />
     </div>
   );
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import { CrewSeatNotice } from '@/components/dashboard/crew-seat-notice';
+
 /**
  * /dashboard/vessel-roles
  *
@@ -601,8 +603,9 @@ export default function VesselRolesPage() {
       <div className="space-y-6 p-4 md:p-6">
         <PageHeader />
         <VesselPremiumFeatureGate
-          title="Available on Vessel Premium"
+          title="Available on SeaJourney Plus"
           featureLabel="Vessel-linked role accounts"
+          plansLabel="SeaJourney Plus"
           description="Let your captain, officers, engineer, and manager sign documents on behalf of the vessel without using their personal SeaJourney accounts."
         />
       </div>
@@ -841,6 +844,10 @@ export default function VesselRolesPage() {
                 <AlertDescription>{formError}</AlertDescription>
               </Alert>
             )}
+            <CrewSeatNotice profile={{
+              subscription_tier: profileRaw?.subscription_tier ?? profileRaw?.subscriptionTier,
+              subscription_status: profileRaw?.subscription_status ?? profileRaw?.subscriptionStatus,
+            }} invitation />
           </SeaDialogBody>
           <SeaDialogFooter>
             <Button

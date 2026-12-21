@@ -3,17 +3,19 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin';
 export const MANUAL_CREW_TIERS = [
   { value: 'free', label: 'Free' },
   { value: 'crew_limited', label: 'Crew limited' },
-  { value: 'standard', label: 'Standard' },
-  { value: 'premium', label: 'Premium' },
-  { value: 'professional', label: 'Professional' },
+  { value: 'standard', label: 'Crew Standard (grandfathered)' },
+  { value: 'premium', label: 'Crew Paid' },
+  { value: 'professional', label: 'Crew Professional (grandfathered)' },
 ] as const;
 
 export const MANUAL_VESSEL_TIERS = [
   { value: 'free', label: 'Free' },
-  { value: 'vessel_lite', label: 'Vessel Standard' },
-  { value: 'vessel_basic', label: 'Vessel Premium' },
-  { value: 'vessel_pro', label: 'Vessel Professional' },
-  { value: 'vessel_fleet', label: 'Vessel Fleet' },
+  { value: 'vessel_standard', label: 'SeaJourney Standard' },
+  { value: 'vessel_plus', label: 'SeaJourney Plus' },
+  { value: 'vessel_lite', label: 'Vessel Standard (legacy)' },
+  { value: 'vessel_basic', label: 'Vessel Premium (legacy)' },
+  { value: 'vessel_pro', label: 'Vessel Professional (legacy)' },
+  { value: 'vessel_fleet', label: 'Vessel Fleet (legacy)' },
 ] as const;
 
 export const MANUAL_ROLES = [
@@ -48,7 +50,7 @@ export function defaultTierForAdminRole(role: string, currentTier: string): stri
   const tier = currentTier.toLowerCase();
   const options = role === 'vessel' ? MANUAL_VESSEL_TIERS : MANUAL_CREW_TIERS;
   if (options.some((item) => item.value === tier)) return tier;
-  return role === 'vessel' ? 'vessel_lite' : 'free';
+  return role === 'vessel' ? 'vessel_standard' : 'free';
 }
 
 export type ManualSubscriptionInput = {
@@ -107,7 +109,7 @@ export async function applyManualSubscriptionUpdate(
   let status = input.subscriptionStatus.toLowerCase().trim();
   if (status === 'past-due') status = 'past_due';
 
-  const allowedTiers = nextRole === 'vessel' ? VESSEL_TIER_VALUES : CREW_TIER_VALUES;
+  const allowedTiers: ReadonlySet<string> = nextRole === 'vessel' ? VESSEL_TIER_VALUES : CREW_TIER_VALUES;
   if (!tier || !allowedTiers.has(tier)) {
     return {
       ok: false,
@@ -182,7 +184,7 @@ export async function applyManualSubscriptionUpdate(
   }
   if (roleChanged && nextRole === 'vessel') {
     warnings.push(
-      'Account is now a vessel account. Link a vessel under Vessel subscriptions if needed.',
+      'Account is now a vessel account. Link a vessel on the Vessel accounts page if needed.',
     );
   }
   if (roleChanged && currentRole === 'vessel' && nextRole !== 'vessel') {

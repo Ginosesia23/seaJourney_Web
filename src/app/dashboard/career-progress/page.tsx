@@ -44,6 +44,7 @@ import {
   requirementRowToneClasses,
 } from '@/lib/applications/requirement-status-ui';
 import { cn } from '@/lib/utils';
+import { track } from '@/lib/analytics';
 
 type MilestoneWithProgress = CareerMilestone & {
   progress: {
@@ -440,7 +441,10 @@ export default function CareerProgressPage() {
               milestones={milestones}
               nextMilestone={nextMilestone}
               selectedId={selectedId}
-              onSelect={setSelectedId}
+              onSelect={(id) => {
+                if (id !== selectedId) track('achievement_filter_changed', { filter: 'ticket' });
+                setSelectedId(id);
+              }}
             />
           )}
         </CareerProgressSection>

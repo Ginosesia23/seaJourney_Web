@@ -20,6 +20,9 @@ import {
   clawbackCommissionForInvoice,
 } from "@/lib/ambassador/commission";
 
+import { syncVesselSeatQuantityForManager } from '@/lib/vessel-seats';
+import { seatTierForVesselTier } from '@/lib/vessel-plans';
+
 export const runtime = "nodejs";
 
 const resend = new Resend(process.env.RESEND_API_KEY!);
@@ -244,7 +247,7 @@ async function syncUserFromSubscription(
   const { data: before, error: beforeErr } = await supabaseAdmin
     .from("users")
     .select(
-      "id, email, subscription_tier, subscription_status, stripe_customer_id, stripe_subscription_id, cancel_at_period_end, current_period_end, updated_at, personal_plan_paused_at, personal_plan_paused_subscription_id",
+      "id, email, subscription_tier, subscription_status, stripe_customer_id, stripe_subscription_id, cancel_at_period_end, current_period_end, updated_at, personal_plan_paused_at, personal_plan_paused_subscription_id, pending_subscription_tier, pending_change_effective_at",
     )
     .eq("id", userId)
     .maybeSingle();
@@ -293,6 +296,14 @@ async function syncUserFromSubscription(
     }
   }
 
+  const pendingTier = (before?.pending_subscription_tier as string | null) || null;
+  const pendingApplied =
+    !!pendingTier &&
+    (tier === pendingTier || appStatus === "canceled" || appStatus === "inactive");
+  const pendingClear = pendingApplied
+    ? { pending_subscription_tier: null, pending_change_effective_at: null }
+    : {};
+
   // Update by userId first
   const { data: updated, error: updateErr } = await supabaseAdmin
     .from("users")
@@ -303,6 +314,7 @@ async function syncUserFromSubscription(
       stripe_customer_id: customerId,
       cancel_at_period_end: !!sub.cancel_at_period_end,
       current_period_end: currentPeriodEndIso,
+      ...pendingClear,
     })
     .eq("id", userId)
     .select(
@@ -329,6 +341,7 @@ async function syncUserFromSubscription(
         stripe_customer_id: customerId,
         cancel_at_period_end: !!sub.cancel_at_period_end,
         current_period_end: currentPeriodEndIso,
+        ...pendingClear,
       })
       .eq("stripe_customer_id", customerId)
       .select(
@@ -415,6 +428,26 @@ export async function POST(req: NextRequest) {
   console.log("[STRIPE WEBHOOK] ✅ Event received:", event.type, "id:", event.id);
 
   try {
+    // Monthly seats on annual plans must never replace the primary subscription.
+    if (event.type.startsWith('customer.subscription.') &&
+        (event.data.object as StripeType.Subscription).metadata?.vesselSeat === '1') {
+      return new NextResponse('OK');
+    }
+    if (event.type === 'invoice.upcoming' || event.type === 'invoice.paid') {
+      const invoice = event.data.object;
+      const customer = typeof invoice.customer === 'string' ? invoice.customer : invoice.customer?.id;
+      if (customer && invoice.billing_reason === 'subscription_cycle') {
+        const {data: manager} = await supabaseAdmin.from('users')
+          .select('id,active_vessel_id,subscription_tier')
+          .eq('role','vessel').eq('stripe_customer_id',customer).maybeSingle();
+        if (manager?.active_vessel_id && seatTierForVesselTier(manager.subscription_tier)) {
+          const result = await syncVesselSeatQuantityForManager({
+            managerUserId:manager.id, vesselId:manager.active_vessel_id, reason:event.type,
+          });
+          if (!result.ok) console.error('[seat-renewals]',result.error);
+        }
+      }
+    }
     switch (event.type) {
       /**
        * Persist customer/subscription mapping ASAP
@@ -424,13 +457,19 @@ export async function POST(req: NextRequest) {
         const session = event.data.object as StripeType.Checkout.Session;
         const metadata = session.metadata || {};
 
+        if (session.mode === "setup" && metadata.vesselAnnual === "1") {
+          const { completeVesselAnnualBilling } = await import("@/lib/vessel-annual-billing");
+          await completeVesselAnnualBilling(session);
+          break;
+        }
+
         // ✅ IMPORTANT: fallback to client_reference_id
         const userId =
           (metadata.userId as string | undefined) ||
           (session.client_reference_id as string | null) ||
           null;
 
-        const tier = normalizeTier((metadata.tier as string | undefined) || "standard");
+        const tier = normalizeTier((metadata.tier as string | undefined) || "premium");
 
         const subscriptionId = (session.subscription as string) || null;
         const customerId =
@@ -485,6 +524,12 @@ export async function POST(req: NextRequest) {
           
           // Ensure vessel accounts have their active_vessel_id set
           await ensureVesselActiveVesselId(userId);
+
+          if (metadata.vesselId && seatTierForVesselTier(tier)) {
+            await syncVesselSeatQuantityForManager({
+              managerUserId:userId, vesselId:metadata.vesselId, reason:'checkout_completed',
+            });
+          }
 
           // Send "subscription created" welcome email for new subscribers (idempotency by subscription id so we don't duplicate with customer.subscription.created)
           const userRow = Array.isArray(updated) ? updated[0] : updated;
@@ -894,13 +939,17 @@ export async function POST(req: NextRequest) {
         const customerId = invoice.customer as string;
         const amountPaid = typeof invoice.amount_paid === "number" ? invoice.amount_paid : 0;
 
-        let userRow: { id: string; email: string | null; subscription_tier: string | null } | null =
-          null;
+        let userRow: {
+          id: string;
+          email: string | null;
+          subscription_tier: string | null;
+          role: string | null;
+        } | null = null;
 
         if (customerId) {
           const { data, error: userErr } = await supabaseAdmin
             .from("users")
-            .select("id, email, subscription_tier")
+            .select("id, email, subscription_tier, role")
             .eq("stripe_customer_id", customerId)
             .maybeSingle();
           if (userErr) console.error("[EMAIL] DB lookup error:", userErr);
@@ -933,6 +982,21 @@ export async function POST(req: NextRequest) {
             console.log("[AMBASSADOR] invoice.paid accrual:", accrual);
           } catch (ambErr) {
             console.error("[AMBASSADOR] invoice.paid accrual failed:", ambErr);
+          }
+
+          // Vessel AIS history unlocks only after a successful paid invoice (amount > 0).
+          if (String(userRow.role || "").toLowerCase() === "vessel") {
+            try {
+              const { markVesselFirstSuccessfulPayment } = await import(
+                "@/lib/vessel-trial"
+              );
+              await markVesselFirstSuccessfulPayment({
+                managerUserId: userRow.id,
+                paidAt,
+              });
+            } catch (vErr) {
+              console.error("[VESSEL] history unlock on invoice.paid failed:", vErr);
+            }
           }
         }
 
@@ -1011,6 +1075,33 @@ export async function POST(req: NextRequest) {
           }
         } else {
           console.warn("[AMBASSADOR] charge.refunded missing invoice id", charge.id);
+        }
+
+        // Re-block vessel AIS history if the manager no longer has a live paid sub.
+        const customerId =
+          typeof charge.customer === "string"
+            ? charge.customer
+            : charge.customer && typeof charge.customer === "object" && "id" in charge.customer
+              ? String((charge.customer as { id: string }).id)
+              : null;
+        if (customerId) {
+          try {
+            const { data: vesselUser } = await supabaseAdmin
+              .from("users")
+              .select("id, role")
+              .eq("stripe_customer_id", customerId)
+              .maybeSingle();
+            if (vesselUser && String(vesselUser.role || "").toLowerCase() === "vessel") {
+              const { reblockVesselHistoryIfNoPaidInvoice } = await import(
+                "@/lib/vessel-trial"
+              );
+              await reblockVesselHistoryIfNoPaidInvoice({
+                managerUserId: vesselUser.id as string,
+              });
+            }
+          } catch (vErr) {
+            console.error("[VESSEL] history reblock on refund failed:", vErr);
+          }
         }
         break;
       }

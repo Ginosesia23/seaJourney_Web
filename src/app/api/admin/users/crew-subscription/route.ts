@@ -17,9 +17,9 @@ async function getAuthedUserId(req: NextRequest): Promise<string | null> {
 }
 
 /**
- * PATCH: Admin updates a crew/captain (or converts to vessel) subscription.
+ * PATCH: Admin updates a crew/captain/vessel subscription.
  * Body:
- * - { userId, action: "stripe_plan", priceId } — requires stripe_subscription_id; crew/captain only
+ * - { userId, action: "stripe_plan", priceId } — requires stripe_subscription_id
  * - { userId, action: "manual", subscriptionTier, subscriptionStatus, role? }
  *     — DB only. `role` may be crew | captain | vessel (converts account type).
  */
@@ -76,9 +76,9 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === 'stripe_plan') {
-      if (currentRole !== 'crew' && currentRole !== 'captain') {
+      if (currentRole !== 'crew' && currentRole !== 'captain' && currentRole !== 'vessel') {
         return NextResponse.json(
-          { error: 'Stripe plan changes are only for crew and captain accounts' },
+          { error: 'Stripe plan changes are only for crew, captain, and vessel accounts' },
           { status: 403 },
         );
       }

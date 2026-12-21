@@ -14,6 +14,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Loader2 } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
+import { track } from '@/lib/analytics';
 
 const profileSchema = z.object({
   username: z.string().min(3, 'Username must be at least 3 characters.'),
@@ -94,6 +95,7 @@ export function UserProfileCard({ className }: { className?: string }) {
         firstName: data.firstName || '',
         lastName: data.lastName || '',
       });
+      track('profile_updated', { field: 'identity' });
 
       toast({
         title: 'Profile Updated',

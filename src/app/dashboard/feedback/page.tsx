@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 
 import { FeedbackThreadChat } from '@/components/dashboard/feedback-thread-chat';
+import { track } from '@/lib/analytics';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -397,6 +398,7 @@ export default function FeedbackPage() {
       form.reset();
       await refreshFeedback();
       setSelectedId(created.id);
+      track('support_ticket_submitted', { type: values.type });
     } catch (error) {
       console.error('[FEEDBACK] Error submitting feedback:', error);
       toast({
@@ -530,7 +532,10 @@ export default function FeedbackPage() {
             <button
               key={feedback.id}
               type="button"
-              onClick={() => setSelectedId(feedback.id)}
+              onClick={() => {
+                if (selectedId !== feedback.id) track('conversation_opened');
+                setSelectedId(feedback.id);
+              }}
               className={cn(
                 'flex w-full flex-col gap-1 px-3 py-3 text-left transition-colors',
                 active ? 'bg-muted/70' : 'hover:bg-muted/40',

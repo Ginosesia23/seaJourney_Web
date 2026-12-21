@@ -38,7 +38,9 @@ export async function GET(req: Request) {
     console.log('[API /api/billing] Is vessel account:', isVesselAccount);
     
     const subscriptionData = await getUserStripeSubscription(email);
-    const stripePrices = await getStripeProducts(isVesselAccount);
+    const stripePrices = await getStripeProducts(isVesselAccount, {
+      includeSeats: isVesselAccount,
+    });
 
     const auth = req.headers.get('authorization') || '';
     const token = auth.startsWith('Bearer ') ? auth.slice(7) : null;

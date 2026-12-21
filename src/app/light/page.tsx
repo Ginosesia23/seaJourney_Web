@@ -1,15 +1,6 @@
 'use client';
 
-/**
- * Light-mode landing page preview.
- *
- * Self-contained alternative to the dark landing page at `/`. Mirrors the same
- * narrative (hero → crew benefits → features → AI scanner → forms →
- * certificates → watch → AIS → verification → membership → footer) but with a
- * warm off-white palette and cyan/emerald brand accents. The existing dark
- * page is left unchanged so the two designs can be compared side-by-side.
- */
-
+import { ThemeToggle } from '@/components/wk/theme-toggle';
 import Link from 'next/link';
 import { useState } from 'react';
 import { motion } from 'framer-motion';
@@ -51,26 +42,21 @@ import Logo from '@/components/logo';
 import { AppStoreIcon } from '@/components/sections/cta';
 import { cn } from '@/lib/utils';
 import { catalogMonthlyPriceLabel } from '@/lib/subscription-tier-pricing';
+import { CREW_FREE_PLAN } from '@/lib/crew-plans';
+import { SeaJourneyPlusIcon } from '@/components/icons/seajourney-plus-icon';
+import { SeaJourneyCrewFreeIcon } from '@/components/icons/seajourney-crew-free-icon';
+import { PlanCardLogo } from '@/components/icons/plan-card-logo';
+import { CrewFreeStoreLinks } from '@/components/crew-free-store-links';
 import { Facebook, Instagram, Twitter } from 'lucide-react';
 
-/**
- * Palette tokens. Kept local so this page doesn't affect the rest of the app.
- *
- * - `base` / `raised` give pure-white and a very soft cool grey for alternating
- *   section bands (stays clean / editorial, no warm tint).
- * - `ink` / `inkSoft` / `line` are shared typography + border tokens.
- * - `SECTION` maps each landing section to its own accent pair so each
- *   stripe of the page carries its own color identity, mirroring the
- *   multi-color feel of the dark landing page.
- */
 const PALETTE = {
-  base: '#ffffff',
-  raised: '#f6f8fb',      // very subtle cool slate-50
-  card: '#ffffff',
-  ink: '#0b2235',
-  inkSoft: '#415a72',
-  line: 'rgba(11, 34, 53, 0.10)',
-  warm: '#b45309',        // amber-700 for beta/coming-soon accents
+  base: 'var(--preview-base)',
+  raised: 'var(--preview-raised)',
+  card: 'var(--preview-card)',
+  ink: 'var(--preview-ink)',
+  inkSoft: 'var(--preview-secondary)',
+  line: 'var(--preview-line)',
+  warm: 'var(--preview-warm)',
 };
 
 interface SectionAccent {
@@ -90,16 +76,16 @@ const SECTION: Record<
   'hero' | 'crew' | 'visa' | 'scanner' | 'forms' | 'certs' | 'watch' | 'ais' | 'verify' | 'pricing',
   SectionAccent
 > = {
-  hero:    { primary: '#2563eb', secondary: '#7c3aed', tint: 'rgba(37, 99, 235, 0.08)',  tintBorder: 'rgba(37, 99, 235, 0.22)',  ink: '#1d4ed8' },
-  crew:    { primary: '#0ea5e9', secondary: '#2563eb', tint: 'rgba(14, 165, 233, 0.08)', tintBorder: 'rgba(14, 165, 233, 0.22)', ink: '#0369a1' },
-  visa:    { primary: '#8b5cf6', secondary: '#ec4899', tint: 'rgba(139, 92, 246, 0.08)', tintBorder: 'rgba(139, 92, 246, 0.22)', ink: '#6d28d9' },
-  scanner: { primary: '#0891b2', secondary: '#059669', tint: 'rgba(8, 145, 178, 0.08)',  tintBorder: 'rgba(8, 145, 178, 0.22)',  ink: '#0e7490' },
-  forms:   { primary: '#4f46e5', secondary: '#0ea5e9', tint: 'rgba(79, 70, 229, 0.08)',  tintBorder: 'rgba(79, 70, 229, 0.22)',  ink: '#4338ca' },
-  certs:   { primary: '#d97706', secondary: '#dc2626', tint: 'rgba(217, 119, 6, 0.10)',  tintBorder: 'rgba(217, 119, 6, 0.25)',  ink: '#b45309' },
-  watch:   { primary: '#0f172a', secondary: '#0d9488', tint: 'rgba(15, 23, 42, 0.06)',   tintBorder: 'rgba(15, 23, 42, 0.15)',   ink: '#0f172a' },
-  ais:     { primary: '#0d9488', secondary: '#0284c7', tint: 'rgba(13, 148, 136, 0.08)', tintBorder: 'rgba(13, 148, 136, 0.22)', ink: '#0f766e' },
-  verify:  { primary: '#059669', secondary: '#10b981', tint: 'rgba(5, 150, 105, 0.08)',  tintBorder: 'rgba(5, 150, 105, 0.22)',  ink: '#047857' },
-  pricing: { primary: '#7c3aed', secondary: '#2563eb', tint: 'rgba(124, 58, 237, 0.08)', tintBorder: 'rgba(124, 58, 237, 0.22)', ink: '#6d28d9' },
+  hero:    { primary: '#2563eb', secondary: '#7c3aed', tint: 'rgba(37, 99, 235, 0.08)',  tintBorder: 'rgba(37, 99, 235, 0.22)',  ink: 'var(--preview-badge, #1d4ed8)' },
+  crew:    { primary: '#0ea5e9', secondary: '#2563eb', tint: 'rgba(14, 165, 233, 0.08)', tintBorder: 'rgba(14, 165, 233, 0.22)', ink: 'var(--preview-badge, #0369a1)' },
+  visa:    { primary: '#8b5cf6', secondary: '#ec4899', tint: 'rgba(139, 92, 246, 0.08)', tintBorder: 'rgba(139, 92, 246, 0.22)', ink: 'var(--preview-badge, #6d28d9)' },
+  scanner: { primary: '#0891b2', secondary: '#059669', tint: 'rgba(8, 145, 178, 0.08)',  tintBorder: 'rgba(8, 145, 178, 0.22)',  ink: 'var(--preview-badge, #0e7490)' },
+  forms:   { primary: '#4f46e5', secondary: '#0ea5e9', tint: 'rgba(79, 70, 229, 0.08)',  tintBorder: 'rgba(79, 70, 229, 0.22)',  ink: 'var(--preview-badge, #4338ca)' },
+  certs:   { primary: '#d97706', secondary: '#dc2626', tint: 'rgba(217, 119, 6, 0.10)',  tintBorder: 'rgba(217, 119, 6, 0.25)',  ink: 'var(--preview-badge, #b45309)' },
+  watch:   { primary: '#0f172a', secondary: '#0d9488', tint: 'rgba(15, 23, 42, 0.06)',   tintBorder: 'rgba(15, 23, 42, 0.15)',   ink: 'var(--preview-badge, #0f172a)' },
+  ais:     { primary: '#0d9488', secondary: '#0284c7', tint: 'rgba(13, 148, 136, 0.08)', tintBorder: 'rgba(13, 148, 136, 0.22)', ink: 'var(--preview-badge, #0f766e)' },
+  verify:  { primary: '#059669', secondary: '#10b981', tint: 'rgba(5, 150, 105, 0.08)',  tintBorder: 'rgba(5, 150, 105, 0.22)',  ink: 'var(--preview-badge, #047857)' },
+  pricing: { primary: '#7c3aed', secondary: '#2563eb', tint: 'rgba(124, 58, 237, 0.08)', tintBorder: 'rgba(124, 58, 237, 0.22)', ink: 'var(--preview-badge, #6d28d9)' },
 };
 
 function gradient(a: SectionAccent) {
@@ -109,7 +95,12 @@ function gradient(a: SectionAccent) {
 export default function LightLandingPage() {
   return (
     <div
-      className="min-h-screen font-sans antialiased"
+      className="min-h-screen font-sans antialiased
+        [--preview-base:#fff] [--preview-raised:#f6f8fb] [--preview-card:#fff] [--preview-ink:#0b2235]
+        [--preview-secondary:#415a72] [--preview-line:rgba(11,34,53,.10)] [--preview-warm:#b45309]
+        dark:[--preview-base:#060b17] dark:[--preview-raised:#0a1324] dark:[--preview-card:#0e1a2e]
+        dark:[--preview-ink:#e7eef9] dark:[--preview-secondary:#a8b6ca] dark:[--preview-line:rgba(255,255,255,.14)]
+        dark:[--preview-warm:#fbbf24] dark:[--preview-badge:#e7eef9]"
       style={{ backgroundColor: PALETTE.base, color: PALETTE.ink }}
     >
       <LightHeader />
@@ -139,46 +130,38 @@ function LightHeader() {
   const [open, setOpen] = useState(false);
   return (
     <header
-      className="sticky top-0 z-50 backdrop-blur-xl"
+      className="wk-site-header sticky top-0 z-50"
       style={{
-        backgroundColor: 'rgba(255, 255, 255, 0.85)',
-        borderBottom: `1px solid ${PALETTE.line}`,
+        borderBottom: `1px solid var(--wk-line)`,
       }}
     >
       <div className="container mx-auto flex h-16 items-center justify-between px-4 sm:px-6 lg:px-8">
-        <Logo className="!text-[#0b2235]" />
+        <Logo className="!text-[color:var(--wk-text)]" />
 
         <nav className="hidden items-center gap-8 md:flex">
-          <a href="#features" className="text-sm font-medium transition-colors hover:opacity-80" style={{ color: PALETTE.inkSoft }}>
+          <a href="#features" className="text-sm font-medium transition-colors hover:opacity-80" style={{ color: 'var(--wk-text-soft)' }}>
             Features
           </a>
-          <a href="#scanner" className="text-sm font-medium transition-colors hover:opacity-80" style={{ color: PALETTE.inkSoft }}>
+          <a href="#scanner" className="text-sm font-medium transition-colors hover:opacity-80" style={{ color: 'var(--wk-text-soft)' }}>
             AI Scanner
           </a>
-          <a href="#forms" className="text-sm font-medium transition-colors hover:opacity-80" style={{ color: PALETTE.inkSoft }}>
+          <a href="#forms" className="text-sm font-medium transition-colors hover:opacity-80" style={{ color: 'var(--wk-text-soft)' }}>
             Forms
           </a>
-          <a href="#pricing" className="text-sm font-medium transition-colors hover:opacity-80" style={{ color: PALETTE.inkSoft }}>
+          <a href="#pricing" className="text-sm font-medium transition-colors hover:opacity-80" style={{ color: 'var(--wk-text-soft)' }}>
             Pricing
           </a>
-          <Link href="/roadmap" className="text-sm font-medium transition-colors hover:opacity-80" style={{ color: PALETTE.inkSoft }}>
+          <Link href="/roadmap" className="text-sm font-medium transition-colors hover:opacity-80" style={{ color: 'var(--wk-text-soft)' }}>
             Roadmap
           </Link>
         </nav>
 
         <div className="flex items-center gap-2">
-          <Link
-            href="/"
-            className="hidden rounded-full px-3 py-1.5 text-xs font-medium md:inline-flex"
-            style={{ color: PALETTE.inkSoft, border: `1px solid ${PALETTE.line}` }}
-            title="Switch back to the live dark landing page"
-          >
-            View dark theme
-          </Link>
+          <ThemeToggle />
           <Link
             href="/login"
             className="hidden text-sm font-medium md:inline-block"
-            style={{ color: PALETTE.inkSoft }}
+            style={{ color: 'var(--wk-text-soft)' }}
           >
             Sign in
           </Link>
@@ -191,7 +174,7 @@ function LightHeader() {
           </Button>
           <button
             className="ml-1 rounded-md p-2 md:hidden"
-            style={{ color: PALETTE.ink }}
+            style={{ color: 'var(--wk-text)' }}
             onClick={() => setOpen((o) => !o)}
             aria-label="Toggle menu"
           >
@@ -200,7 +183,7 @@ function LightHeader() {
         </div>
       </div>
       {open && (
-        <div className="md:hidden" style={{ borderTop: `1px solid ${PALETTE.line}` }}>
+        <div className="md:hidden" style={{ borderTop: `1px solid var(--wk-line)` }}>
           <div className="container mx-auto flex flex-col gap-1 px-4 py-3">
             {[
               { label: 'Features', href: '#features' },
@@ -212,14 +195,14 @@ function LightHeader() {
                 key={l.href}
                 href={l.href}
                 className="rounded-lg px-3 py-2 text-sm font-medium"
-                style={{ color: PALETTE.ink }}
+                style={{ color: 'var(--wk-text)' }}
                 onClick={() => setOpen(false)}
               >
                 {l.label}
               </a>
             ))}
-            <Link href="/" className="rounded-lg px-3 py-2 text-sm font-medium" style={{ color: PALETTE.inkSoft }}>
-              View dark theme
+            <Link href="/" className="rounded-lg px-3 py-2 text-sm font-medium" style={{ color: 'var(--wk-text-soft)' }}>
+              SeaJourney home
             </Link>
           </div>
         </div>
@@ -283,7 +266,7 @@ function Hero() {
                 variant="outline"
                 size="lg"
                 className="h-12 rounded-xl border-2 px-6 text-base font-semibold"
-                style={{ borderColor: PALETTE.line, color: PALETTE.ink, backgroundColor: 'white' }}
+                style={{ borderColor: PALETTE.line, color: PALETTE.ink, backgroundColor: PALETTE.card }}
               >
                 <Link href="#pricing" className="flex items-center gap-2">
                   Explore web portal
@@ -335,14 +318,14 @@ function HeroShowcase() {
       <div
         className="rounded-3xl p-3 sm:p-4"
         style={{
-          backgroundColor: 'rgba(255, 255, 255, 0.6)',
+          backgroundColor: PALETTE.card,
           border: `1px solid ${PALETTE.line}`,
           boxShadow: '0 30px 80px -40px rgba(11, 34, 53, 0.25)',
         }}
       >
         <div
           className="rounded-2xl p-6 sm:p-8"
-          style={{ backgroundColor: 'white', border: `1px solid ${PALETTE.line}` }}
+          style={{ backgroundColor: PALETTE.card, border: `1px solid ${PALETTE.line}` }}
         >
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
@@ -719,7 +702,7 @@ function AIScannerPromo() {
                 asChild
                 variant="outline"
                 className="h-11 rounded-xl border-2"
-                style={{ borderColor: PALETTE.line, color: PALETTE.ink, backgroundColor: 'white' }}
+                style={{ borderColor: PALETTE.line, color: PALETTE.ink, backgroundColor: PALETTE.card }}
               >
                 <Link href="#pricing">See pricing</Link>
               </Button>
@@ -760,12 +743,12 @@ function ScannerMockup({ accent }: { accent: SectionAccent }) {
       transition={{ duration: 0.5 }}
       className="rounded-3xl p-3"
       style={{
-        backgroundColor: 'rgba(255, 255, 255, 0.7)',
+        backgroundColor: PALETTE.card,
         border: `1px solid ${PALETTE.line}`,
         boxShadow: '0 30px 80px -40px rgba(11, 34, 53, 0.25)',
       }}
     >
-      <div className="rounded-2xl" style={{ backgroundColor: 'white', border: `1px solid ${PALETTE.line}` }}>
+      <div className="rounded-2xl" style={{ backgroundColor: PALETTE.card, border: `1px solid ${PALETTE.line}` }}>
         <div className="flex items-center justify-between border-b px-5 py-3" style={{ borderColor: PALETTE.line }}>
           <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: PALETTE.ink }}>
             <ScanSearch className="h-4 w-4" style={{ color: accent.primary }} />
@@ -923,9 +906,9 @@ function CertificateTracking() {
 
           <div
             className="rounded-2xl p-3"
-            style={{ backgroundColor: 'rgba(255, 255, 255, 0.7)', border: `1px solid ${PALETTE.line}` }}
+            style={{ backgroundColor: PALETTE.card, border: `1px solid ${PALETTE.line}` }}
           >
-            <div className="rounded-xl" style={{ backgroundColor: 'white', border: `1px solid ${PALETTE.line}` }}>
+            <div className="rounded-xl" style={{ backgroundColor: PALETTE.card, border: `1px solid ${PALETTE.line}` }}>
               <div className="flex items-center justify-between border-b px-5 py-3" style={{ borderColor: PALETTE.line }}>
                 <span className="text-sm font-semibold" style={{ color: PALETTE.ink }}>Your certificates</span>
                 <span className="text-xs" style={{ color: PALETTE.inkSoft }}>4 active</span>
@@ -984,7 +967,7 @@ function WatchComingSoon() {
                   asChild
                   variant="outline"
                   className="h-11 rounded-xl border-2"
-                  style={{ borderColor: PALETTE.line, color: PALETTE.ink, backgroundColor: 'white' }}
+                  style={{ borderColor: PALETTE.line, color: PALETTE.ink, backgroundColor: PALETTE.card }}
                 >
                   <Link href="#android">Join the waitlist</Link>
                 </Button>
@@ -1141,61 +1124,38 @@ const crewPlans: Array<{
   tint: string;
 }> = [
   {
-    name: 'Crew Standard',
-    price: catalogMonthlyPriceLabel('standard'),
-    suffix: '/ month',
-    desc: 'Essential sea time tracking for maritime professionals.',
-    features: [
-      'Unlimited sea time logging',
-      'Up to 3 vessels',
-      'MCA compliant calculations',
-      'PDF testimonial exports',
-      'Direct digital sign-offs',
-    ],
-    icon: ShieldCheck,
+    name: CREW_FREE_PLAN.name,
+    price: CREW_FREE_PLAN.price,
+    suffix: CREW_FREE_PLAN.priceSuffix,
+    desc: CREW_FREE_PLAN.description,
+    features: [...CREW_FREE_PLAN.features],
+    icon: SeaJourneyCrewFreeIcon,
     highlight: false,
     color: '#2563eb',
     secondary: '#0ea5e9',
     tint: 'rgba(37, 99, 235, 0.10)',
   },
   {
-    name: 'Crew Premium',
+    name: 'Crew Paid',
     price: catalogMonthlyPriceLabel('premium'),
     suffix: '/ month',
-    desc: 'Advanced logging and documentation for career progression.',
+    desc: 'All app features for crew without a paying vessel.',
     features: [
-      'All Crew Standard features',
-      'Unlimited vessels',
-      'Passage log book',
-      'Bridge watch log book',
-      'Export to Excel / CSV',
+      'Everything in Crew Free',
+      'Personal AIS history and live tracking',
+      'Passage logbook',
+      'Bridge watch log',
+      'MCA forms and document generation',
       'Visa tracker',
-      'Request sea time',
+      'Certificate expiry',
+      'Advanced analytics',
+      'Multi-format exports',
     ],
-    icon: Zap,
+    icon: SeaJourneyPlusIcon,
     highlight: true,
     color: '#8b5cf6',
     secondary: '#ec4899',
     tint: 'rgba(139, 92, 246, 0.10)',
-  },
-  {
-    name: 'Crew Professional',
-    price: catalogMonthlyPriceLabel('professional'),
-    suffix: '/ month',
-    desc: 'Complete maritime career management and certification tracking.',
-    features: [
-      'All Crew Premium features',
-      'Advanced analytics',
-      'GPS passage tracking',
-      'AIS state auto-tracking (add-on)',
-      'Direct MCA submissions',
-    ],
-    icon: TrendingUp,
-    highlight: false,
-    badge: 'Coming 2026',
-    color: '#059669',
-    secondary: '#0d9488',
-    tint: 'rgba(5, 150, 105, 0.10)',
   },
 ];
 
@@ -1236,12 +1196,12 @@ function Pricing() {
                 </span>
               )}
               <div className="flex items-center gap-3">
-                <div
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl"
-                  style={{ backgroundColor: p.tint, color: p.color }}
-                >
-                  <p.icon className="h-5 w-5" />
-                </div>
+                <PlanCardLogo
+                  icon={p.icon}
+                  tone={p.icon === SeaJourneyCrewFreeIcon ? 'free' : 'plus'}
+                  className="h-[42px] w-[42px] rounded-xl"
+                  iconClassName="h-5 w-5"
+                />
                 <div>
                   <div className="text-xl font-bold" style={{ color: PALETTE.ink }}>{p.name}</div>
                   {p.badge && (
@@ -1265,18 +1225,25 @@ function Pricing() {
                 ))}
               </ul>
               <div className="mt-auto pt-7">
-                <Button
-                  asChild
-                  className={cn('w-full h-11 rounded-xl', p.highlight ? 'text-white' : '')}
-                  variant={p.highlight ? 'default' : 'outline'}
-                  style={
-                    p.highlight
-                      ? { backgroundImage: `linear-gradient(135deg, ${p.color} 0%, ${p.secondary} 100%)` }
-                      : { borderColor: PALETTE.line, color: PALETTE.ink, backgroundColor: 'white' }
-                  }
-                >
-                  <Link href="/signup">Get started</Link>
-                </Button>
+                {p.name === CREW_FREE_PLAN.name ? (
+                  <CrewFreeStoreLinks
+                    noteClassName="text-slate-500"
+                    buttonClassName="border-[#e2e8f0] bg-white text-[#0f172a] hover:bg-slate-50"
+                  />
+                ) : (
+                  <Button
+                    asChild
+                    className={cn('w-full h-11 rounded-xl', p.highlight ? 'text-white' : '')}
+                    variant={p.highlight ? 'default' : 'outline'}
+                    style={
+                      p.highlight
+                        ? { backgroundImage: `linear-gradient(135deg, ${p.color} 0%, ${p.secondary} 100%)` }
+                        : { borderColor: PALETTE.line, color: PALETTE.ink, backgroundColor: PALETTE.card }
+                    }
+                  >
+                    <Link href="/signup">Get started</Link>
+                  </Button>
+                )}
               </div>
             </div>
           ))}
@@ -1320,7 +1287,7 @@ function AndroidSignup() {
             asChild
             variant="outline"
             className="rounded-xl border-2"
-            style={{ borderColor: PALETTE.line, color: PALETTE.ink, backgroundColor: 'white' }}
+            style={{ borderColor: PALETTE.line, color: PALETTE.ink, backgroundColor: PALETTE.card }}
           >
             <Link href="mailto:hello@seajourneyapp.com?subject=Android%20beta%20tester">
               Join the beta
@@ -1339,18 +1306,18 @@ function AndroidSignup() {
 
 function LightFooter() {
   return (
-    <footer style={{ backgroundColor: PALETTE.raised, borderTop: `1px solid ${PALETTE.line}` }}>
+    <footer className="wk-dark-bar">
       <div className="container mx-auto px-4 py-12 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 gap-8 md:grid-cols-4">
           <div>
-            <Logo className="!text-[#0b2235]" />
-            <p className="mt-4 max-w-xs text-sm" style={{ color: PALETTE.inkSoft }}>
+            <Logo className="!text-[color:var(--wk-text)]" />
+            <p className="mt-4 max-w-xs text-sm" style={{ color: 'var(--wk-text-soft)' }}>
               The essential app for yacht crew and maritime professionals.
             </p>
             <div className="mt-4 flex gap-4">
               {[Facebook, Twitter, Instagram].map((Icon, i) => (
                 <Link key={i} href="#" aria-label="Social">
-                  <Icon className="h-5 w-5 transition-colors hover:opacity-70" style={{ color: PALETTE.inkSoft }} />
+                  <Icon className="h-5 w-5 transition-colors hover:opacity-70" style={{ color: 'var(--wk-text-soft)' }} />
                 </Link>
               ))}
             </div>
@@ -1378,11 +1345,11 @@ function LightFooter() {
         </div>
         <div
           className="mt-10 flex flex-col items-center justify-between gap-3 border-t pt-6 text-xs sm:flex-row"
-          style={{ borderColor: PALETTE.line, color: PALETTE.inkSoft }}
+          style={{ borderColor: 'var(--wk-line)', color: 'var(--wk-text-soft)' }}
         >
           <p>&copy; {new Date().getFullYear()} SeaJourney. All rights reserved.</p>
-          <Link href="/" className="font-semibold" style={{ color: SECTION.hero.primary }}>
-            View dark theme →
+          <Link href="/" className="font-semibold" style={{ color: 'var(--wk-accent)' }}>
+            SeaJourney home →
           </Link>
         </div>
       </div>
@@ -1393,13 +1360,13 @@ function LightFooter() {
 function FooterCol({ title, links }: { title: string; links: Array<{ href: string; label: string }> }) {
   return (
     <div>
-      <h4 className="font-headline text-sm font-bold uppercase tracking-wider" style={{ color: SECTION.hero.primary }}>
+      <h4 className="font-headline text-sm font-bold uppercase tracking-wider" style={{ color: 'var(--wk-accent)' }}>
         {title}
       </h4>
       <ul className="mt-4 space-y-2 text-sm">
         {links.map((l) => (
           <li key={l.href}>
-            <Link href={l.href} className="transition-colors hover:opacity-70" style={{ color: PALETTE.inkSoft }}>
+            <Link href={l.href} className="transition-colors hover:opacity-70" style={{ color: 'var(--wk-text-soft)' }}>
               {l.label}
             </Link>
           </li>

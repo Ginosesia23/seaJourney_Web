@@ -41,7 +41,7 @@ import {
   fuzzyMatchProfileKey,
   isLikelyCalculatedLabel,
 } from '@/ai/document-scan-flow';
-import { hasVesselPremiumPlusFeatures } from '@/supabase/database/subscription-helpers';
+import { hasVesselPlanFeatures } from '@/supabase/database/subscription-helpers';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -99,9 +99,9 @@ export async function POST(request: NextRequest) {
         { status: 403 },
       );
     }
-    if (requestingUser.role === 'vessel' && !hasVesselPremiumPlusFeatures(requestingUser)) {
+    if (requestingUser.role === 'vessel' && !hasVesselPlanFeatures(requestingUser)) {
       return NextResponse.json(
-        { error: 'Form Builder requires Vessel Premium, Professional, or Fleet' },
+        { error: 'Form Builder requires a SeaJourney Standard or Plus vessel plan' },
         { status: 402 },
       );
     }

@@ -17,7 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import type { UserProfile } from '@/lib/types';
 import {
-  hasPaidDashboardAccess,
+  hasCrewRecordsAccess,
   isCrewLimitedAccount,
   isVesselLinkedAccount,
 } from '@/supabase/database/subscription-helpers';
@@ -28,6 +28,7 @@ import { ProofOfServicePanel } from '@/components/career-documents/proof-of-serv
 import { VesselDocumentsArchive } from '@/components/career-documents/vessel-documents-archive';
 import { CrewRecordDocumentsPanel } from '@/components/dashboard/crew-record-documents-panel';
 import { CareerDocumentsPageHeader } from '@/components/dashboard/career-documents-page-ui';
+import { track } from '@/lib/analytics';
 
 /** Canonical crew tabs. Older ?tab= values are mapped in normalizeTab(). */
 export type CareerDocumentsTab = 'papers' | 'request';
@@ -84,7 +85,6 @@ function CareerDocumentsHubInner() {
 
   const isLinked = Boolean(profile && isVesselLinkedAccount(profile));
   const isCrewLimited = Boolean(profile && isCrewLimitedAccount(profile));
-  const isPaid = Boolean(profile && hasPaidDashboardAccess(profile));
 
   const canRequest =
     isEnabled('testimonials') &&
@@ -94,7 +94,8 @@ function CareerDocumentsHubInner() {
     isEnabled('proof_of_service') &&
     (!isLinked || isVesselLinkedFeatureGranted(profile, 'proof_of_service'));
 
-  const canPapers = isPaid || isCrewLimited || isLinked;
+  const canPapers =
+    Boolean(profile && hasCrewRecordsAccess(profile)) || isCrewLimited || isLinked;
 
   const availableTabs = useMemo(() => {
     const tabs: CareerDocumentsTab[] = [];
@@ -162,6 +163,7 @@ function CareerDocumentsHubInner() {
 
   const handleTabChange = (value: string) => {
     const next = value as CareerDocumentsTab;
+    if (next !== tab) track('records_filter_changed', { filter: next, area: 'career_documents' });
     setTab(next);
     const url = new URL(window.location.href);
     url.searchParams.set('tab', next);

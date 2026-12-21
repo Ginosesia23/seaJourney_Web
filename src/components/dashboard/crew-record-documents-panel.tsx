@@ -43,6 +43,7 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { bearerHeaders, downloadWithAuth } from '@/lib/applications/client';
+import { track } from '@/lib/analytics';
 import {
   CREW_RECORD_KIND_LABELS,
   CREW_RECORD_ORIGIN_LABELS,
@@ -765,12 +766,14 @@ export function CrewRecordDocumentsPanel({
         const url = URL.createObjectURL(blob);
         window.open(url, '_blank', 'noopener,noreferrer');
         setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        track('document_opened', { kind: 'record_preview' });
       } else {
         await downloadWithAuth(
           `/api/crew-record-documents/${doc.id}/file?download=1`,
           token,
           doc.fileName,
         );
+        track('document_opened', { kind: 'record_file' });
       }
     } catch (e) {
       toast({

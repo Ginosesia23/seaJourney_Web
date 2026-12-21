@@ -561,7 +561,7 @@ export function CustomTemplatesTab({
   if (!formBuilderEnabled) {
     return (
       <VesselPremiumFeatureGate
-        title="Available on Vessel Premium"
+        title="Available on SeaJourney Standard and Plus"
         featureLabel="Form Builder"
         description="Scan MCA and company forms, auto-detect or draw fill boxes, and save reusable templates for your vessel."
       />

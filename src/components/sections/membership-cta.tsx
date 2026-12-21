@@ -14,14 +14,19 @@ import {
 import {
   Check,
   Star,
-  Zap,
   Shield,
   TrendingUp,
   ArrowRight,
   Loader2,
   Ship,
   User,
+  type LucideIcon,
 } from 'lucide-react';
+import { SeaJourneyPlusIcon } from '@/components/icons/seajourney-plus-icon';
+import { SeaJourneyStandardIcon } from '@/components/icons/seajourney-standard-icon';
+import { SeaJourneyCrewFreeIcon } from '@/components/icons/seajourney-crew-free-icon';
+import { PlanCardLogo } from '@/components/icons/plan-card-logo';
+import { CrewFreeStoreLinks } from '@/components/crew-free-store-links';
 import { motion } from 'framer-motion';
 import {
   createCheckoutSession,
@@ -44,167 +49,82 @@ import {
   catalogMonthlyPriceLabel,
   overlayCatalogAndStripePrice,
 } from '@/lib/subscription-tier-pricing';
+import { CREW_FREE_PLAN } from '@/lib/crew-plans';
+import {
+  VESSEL_PLANS_HEADLINE,
+  VESSEL_PLAN_CARDS,
+  VESSEL_MULTI_VESSEL_NOTE,
+  VESSEL_SEAT_BILLING_NOTE,
+  vesselCheckoutFieldsFromCard,
+} from '@/lib/vessel-plans';
 
 interface Plan {
   name: string;
   price: string;
   priceSuffix: string;
+  priceLine?: string;
   description: string;
   features: string[];
   cta: string;
-  icon: typeof Shield;
+  icon: LucideIcon | typeof SeaJourneyPlusIcon | typeof SeaJourneyStandardIcon | typeof SeaJourneyCrewFreeIcon;
   color: 'blue' | 'purple' | 'orange' | 'green';
   highlighted?: boolean;
   priceId?: string; // Stripe price ID
   comingSoon?: boolean; // Coming soon flag
   availableDate?: string; // Available date
   trialLabel?: string;
+  catalogKey?: string;
+  everythingInStandardPlus?: boolean;
 }
 
 // These are just design defaults; real prices will be overridden from Stripe
 const planTemplates: Omit<Plan, 'priceId'>[] = [
   {
-    name: 'Crew Standard',
-    price: catalogMonthlyPriceLabel('standard'),
-    priceSuffix: '/ month',
-    trialLabel: CREW_TRIAL_DISPLAY_LABEL,
-    description: 'Essential sea time tracking for maritime professionals.',
-    features: [
-      'Unlimited sea time logging',
-      'Up to 3 vessels',
-      'MCA compliant sea time calculations',
-      'PDF export of digital testimonials',
-      'Direct digital sign-offs',
-    ],
-    cta: 'Get Started',
-    icon: Shield,
+    name: CREW_FREE_PLAN.name,
+    catalogKey: CREW_FREE_PLAN.catalogKey,
+    price: CREW_FREE_PLAN.price,
+    priceSuffix: CREW_FREE_PLAN.priceSuffix,
+    description: CREW_FREE_PLAN.description,
+    features: [...CREW_FREE_PLAN.features],
+    cta: CREW_FREE_PLAN.cta,
+    icon: SeaJourneyCrewFreeIcon,
     color: 'blue',
   },
   {
-    name: 'Crew Premium',
+    name: 'Crew Paid',
+    catalogKey: 'premium',
     price: catalogMonthlyPriceLabel('premium'),
     priceSuffix: '/ month',
-    description: 'Advanced logging and documentation for career progression.',
+    description: 'All app features for crew without a paying vessel.',
     features: [
-      'All Crew Standard features',
-      'Unlimited vessels',
-      'Passage log book',
+      'Everything in Crew Free',
+      'Personal AIS history and live tracking',
+      'Passage logbook',
       'Bridge watch log',
-      'AIS history import & live tracking',
-      'Multi-format exports (Excel, CSV)',
+      'MCA forms and document generation',
       'Visa tracker',
-      'Request sea time access',
+      'Certificate expiry',
+      'Advanced analytics',
+      'Multi-format exports',
     ],
     cta: 'Get Started',
     highlighted: true,
-    icon: Zap,
+    icon: SeaJourneyPlusIcon,
     color: 'purple',
     trialLabel: CREW_TRIAL_DISPLAY_LABEL,
-  },
-  {
-    name: 'Crew Professional',
-    price: catalogMonthlyPriceLabel('professional'),
-    priceSuffix: '/ month',
-    trialLabel: CREW_TRIAL_DISPLAY_LABEL,
-    description:
-      'Complete maritime career management and certification tracking.',
-    features: [
-      'All Crew Premium features',
-      'Advanced analytics',
-      'GPS passage tracking',
-      'Direct MCA submissions & approvals',
-    ],
-    cta: 'Get Started',
-    icon: TrendingUp,
-    color: 'green',
-    comingSoon: true,
-    availableDate: '2026',
   },
 ];
 
-// Vessel plan templates - for vessel accounts
-const vesselPlanTemplates: Omit<Plan, 'priceId'>[] = [
-  {
-    name: 'Vessel Standard',
-    price: catalogMonthlyPriceLabel('vessel_lite'),
-    priceSuffix: '/ month',
+const vesselPlanTemplates: Omit<Plan, 'priceId'>[] = VESSEL_PLAN_CARDS.map((card) => {
+  const fields = vesselCheckoutFieldsFromCard(card, 'monthly');
+  const isPlus = card.tier === 'vessel_plus';
+  return {
+    ...fields,
     trialLabel: VESSEL_TRIAL_DISPLAY_LABEL,
-    description: 'Essential vessel management for small operations.',
-    features: [
-      'Single vessel',
-      'Crew management & assignments',
-      'Vessel state tracking',
-      'Digital testimonial approvals',
-      'Crew sea time verification',
-      'Support and feedback',
-    ],
-    cta: 'Get Started',
-    icon: Shield,
-    color: 'blue',
-  },
-  {
-    name: 'Vessel Premium',
-    price: catalogMonthlyPriceLabel('vessel_basic'),
-    priceSuffix: '/ month',
-    trialLabel: VESSEL_TRIAL_DISPLAY_LABEL,
-    description: 'AIS, passage tools, and Premium management for growing programmes.',
-    features: [
-      'All Standard features',
-      'Passage logbook & tracks map',
-      'AIS history import & live tracking',
-      'Watch schedules',
-      'Advanced crew analytics',
-      'AI form builder',
-      'Onboard crew tracker',
-      'Vessel linked role accounts',
-      'Priority support',
-    ],
-    cta: 'Get Started',
-    highlighted: true,
-    icon: Zap,
-    color: 'purple',
-  },
-  {
-    name: 'Vessel Professional',
-    price: catalogMonthlyPriceLabel('vessel_pro'),
-    priceSuffix: '/ month',
-    trialLabel: VESSEL_TRIAL_DISPLAY_LABEL,
-    description: 'Complete vessel management solution.',
-    features: [
-      'All Premium features',
-      'Multiple role assignments',
-      'Generate documents & applications for crew',
-      'End-to-end sign-off cycle: vessel → captain → crew',
-      'Free crew accounts while actively tracking this vessel',
-    ],
-    cta: 'Get Started',
-    icon: TrendingUp,
-    color: 'green',
-    comingSoon: false,
-  },
-  {
-    name: 'Vessel Fleet',
-    price: catalogMonthlyPriceLabel('vessel_fleet'),
-    priceSuffix: '/ month',
-    trialLabel: VESSEL_TRIAL_DISPLAY_LABEL,
-    description: 'Enterprise fleet management for large operations.',
-    features: [
-      'Up to 3 vessels (included)',
-      'Unlimited crew members',
-      '£50 per additional vessel',
-      'All Professional features',
-      'Enterprise-grade analytics',
-      'Custom integrations & API access',
-      'Dedicated account manager',
-      '24/7 priority support',
-      'Advanced compliance & security',
-    ],
-    cta: 'Get Started',
-    icon: TrendingUp,
-    color: 'orange',
-    comingSoon: false,
-  },
-];
+    icon: isPlus ? SeaJourneyPlusIcon : SeaJourneyStandardIcon,
+    color: isPlus ? 'purple' : 'blue',
+  };
+});
 
 export default function MembershipCTA() {
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -257,99 +177,27 @@ export default function MembershipCTA() {
     );
   };
 
-  // Filter out Fleet plan for now (not finished yet)
-  const filteredVesselPlans = vesselPlanTemplates.filter(plan => plan.name !== 'Vessel Fleet');
-  // Determine which plan templates to use based on toggle
-  const selectedPlanTemplates = showVesselPlans ? filteredVesselPlans : planTemplates;
+  const selectedPlanTemplates = showVesselPlans ? vesselPlanTemplates : planTemplates;
 
   useEffect(() => {
     const fetchProducts = async () => {
-      console.log('========================================');
-      console.log('[MEMBERSHIP CTA] ===== FETCHING PRODUCTS =====');
-      console.log('[MEMBERSHIP CTA] Timestamp:', new Date().toISOString());
-      console.log('[MEMBERSHIP CTA] Show vessel plans:', showVesselPlans);
-      console.log('========================================');
-      
       try {
-        console.log('[MEMBERSHIP CTA] Calling getStripeProducts()...');
-        // ⚠️ getStripeProducts should now return Stripe Price objects, NOT products
-        const stripePrices: StripeProduct[] = await getStripeProducts(showVesselPlans);
-
-        console.log(
-          '[MEMBERSHIP CTA] ✅ Received prices from Stripe:',
-          stripePrices.length,
-        );
-        console.log('[MEMBERSHIP CTA] Prices summary:', stripePrices.map((p: any) => ({
-          id: p.id,
-          amount: p.unit_amount ? `£${(p.unit_amount / 100).toFixed(2)}` : 'N/A',
-          interval: p.recurring?.interval,
-          tier: p.metadata?.tier || p.nickname || 'unknown',
-          livemode: p.livemode,
-        })));
-        console.log(
-          '[MEMBERSHIP CTA] Detailed prices data:',
-          JSON.stringify(
-            stripePrices.map((p) => ({
-              id: (p as any).id,
-              nickname: (p as any).nickname,
-              unit_amount: (p as any).unit_amount,
-              currency: (p as any).currency,
-              interval: (p as any).recurring?.interval,
-              metadata: (p as any).metadata,
-              product_id:
-                typeof (p as any).product === 'string'
-                  ? (p as any).product
-                  : (p as any).product?.id,
-              livemode: (p as any).livemode,
-            })),
-            null,
-            2,
-          ),
-        );
+        const stripePrices: StripeProduct[] = await getStripeProducts(showVesselPlans, {
+          includeSeats: showVesselPlans,
+        });
 
         const mappedPlans: Plan[] = selectedPlanTemplates.map((template) =>
           overlayCatalogAndStripePrice(template, stripePrices),
         );
 
-        console.log('[MEMBERSHIP CTA] Final mapped plans:');
-        mappedPlans.forEach((plan, index) => {
-          console.log(`[MEMBERSHIP CTA] Plan ${index + 1}:`, {
-            name: plan.name,
-            price: plan.price,
-            priceId: plan.priceId || 'NOT SET',
-            hasPriceId: !!plan.priceId,
-          });
-        });
-        
-        const plansWithPriceIds = mappedPlans.filter(p => p.priceId).length;
-        console.log('[MEMBERSHIP CTA] Summary:', {
-          total_plans: mappedPlans.length,
-          plans_with_price_ids: plansWithPriceIds,
-          plans_without_price_ids: mappedPlans.length - plansWithPriceIds,
-        });
-
-        console.log('[MEMBERSHIP CTA] Setting plans state...');
         setPlans(mappedPlans);
-        console.log('[MEMBERSHIP CTA] ✅ Plans set successfully');
-        console.log('========================================');
       } catch (error: any) {
-        console.error('========================================');
-        console.error('[MEMBERSHIP CTA] ❌ ERROR FETCHING PRODUCTS');
-        console.error('[MEMBERSHIP CTA] Error message:', error?.message);
-        console.error('[MEMBERSHIP CTA] Error type:', error?.type);
-        console.error('[MEMBERSHIP CTA] Error code:', error?.code);
-        console.error('[MEMBERSHIP CTA] Error stack:', error?.stack);
-        console.error('[MEMBERSHIP CTA] Full error:', error);
-        console.error('[MEMBERSHIP CTA] ========================================');
-        
-        // Fallback to templates without price IDs
-        console.log('[MEMBERSHIP CTA] Falling back to template defaults (no price IDs)');
+        console.error('[MEMBERSHIP CTA] Error fetching products:', error?.message || error);
         setPlans(
           selectedPlanTemplates.map((t) => ({ ...t, priceId: undefined })),
         );
       } finally {
         setIsLoading(false);
-        console.log('[MEMBERSHIP CTA] Fetch complete, loading set to false');
       }
     };
 
@@ -365,6 +213,11 @@ export default function MembershipCTA() {
         }.`,
         variant: 'default',
       });
+      return;
+    }
+
+    if (plan.catalogKey === 'free' || plan.name === 'Crew Free') {
+      router.push('/signup');
       return;
     }
 
@@ -388,10 +241,17 @@ export default function MembershipCTA() {
     setPurchasingPlan(plan.name);
 
     try {
+      const vesselId = showVesselPlans
+        ? ((userProfile as { active_vessel_id?: string; activeVesselId?: string } | null)
+            ?.active_vessel_id ??
+            (userProfile as { activeVesselId?: string } | null)?.activeVesselId ??
+            null)
+        : null;
       const { sessionId, url } = await createCheckoutSession(
         plan.priceId,
         user.id,
         user.email!,
+        showVesselPlans ? { vesselId, skipTrial: true } : undefined,
       );
 
       if (url) {
@@ -455,14 +315,14 @@ export default function MembershipCTA() {
               {hasActiveSub && user
                 ? 'Change Your Plan'
                 : showVesselPlans
-                ? 'Choose Your Vessel Plan'
+                ? VESSEL_PLANS_HEADLINE
                 : 'Become a Member Now'}
             </h2>
             <p className="mt-6 text-xl leading-8 text-blue-100">
               {hasActiveSub && user
                 ? 'Upgrade or downgrade your subscription to match your needs. Changes take effect immediately.'
                 : showVesselPlans
-                ? 'Select the perfect plan for managing your vessel and crew based on your fleet size and crew numbers.'
+                ? 'SeaJourney Standard and Plus — pick the plan that fits your vessel. Start with a 30-day free trial.'
                 : 'Choose the perfect plan for your maritime career. Start your journey today.'}
             </p>
             <p className="mt-5 text-base sm:text-lg leading-relaxed text-emerald-200/95 max-w-2xl mx-auto">
@@ -503,7 +363,11 @@ export default function MembershipCTA() {
           </motion.div>
         </div>
 
-        <div className={`mx-auto mt-16 grid max-w-lg grid-cols-1 gap-8 lg:max-w-none lg:grid-cols-3`}>
+        <div
+          className={`mx-auto mt-16 grid max-w-lg grid-cols-1 gap-8 lg:max-w-none ${
+            showVesselPlans ? 'lg:grid-cols-2 max-w-4xl' : 'lg:grid-cols-3'
+          }`}
+        >
           {plans.map((plan, index) => {
             const Icon = plan.icon;
             const isHighlighted = plan.highlighted;
@@ -550,63 +414,75 @@ export default function MembershipCTA() {
                   } backdrop-blur-sm dark:backdrop-blur-[20px]`}
                 >
                   <CardHeader className="flex-grow pb-6">
-                    <div className="flex justify-between items-start mb-4">
-                      {isCurrent && (
-                        <div className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold border bg-green-100 dark:bg-green-500/20 border-green-300 dark:border-green-500/50 text-green-700 dark:text-green-400">
-                          <Check className="h-3.5 w-3.5" />
-                          Current Plan
-                        </div>
-                      )}
-                      {plan.comingSoon && (
-                        <div className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold border ml-auto bg-orange-100 dark:bg-orange-500/20 border-orange-300 dark:border-orange-500/50 text-orange-700 dark:text-orange-400">
-                          Coming Soon
-                      </div>
-                    )}
-                      {isHighlighted &&
-                        !isCurrent &&
-                        !plan.comingSoon && (
+                    {(isCurrent || plan.comingSoon || (!showVesselPlans && isHighlighted)) && (
+                      <div className="flex justify-between items-start mb-4">
+                        {isCurrent && (
+                          <div className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold border bg-green-100 dark:bg-green-500/20 border-green-300 dark:border-green-500/50 text-green-700 dark:text-green-400">
+                            <Check className="h-3.5 w-3.5" />
+                            Current Plan
+                          </div>
+                        )}
+                        {plan.comingSoon && (
+                          <div className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold border ml-auto bg-orange-100 dark:bg-orange-500/20 border-orange-300 dark:border-orange-500/50 text-orange-700 dark:text-orange-400">
+                            Coming Soon
+                          </div>
+                        )}
+                        {!showVesselPlans && isHighlighted && !isCurrent && !plan.comingSoon && (
                           <div className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold border ml-auto bg-purple-100 dark:bg-purple-500/20 border-purple-300 dark:border-purple-500/50 text-purple-700 dark:text-purple-400">
                             <Star className="h-3.5 w-3.5 fill-current" />
                             Most Popular
                           </div>
                         )}
-                    </div>
-                    <div className="flex items-center gap-3 mb-4">
-                      <div
-                        className={`h-12 w-12 rounded-xl flex items-center justify-center ${
-                          plan.color === 'blue'
-                            ? 'bg-blue-100 dark:bg-blue-500/20'
-                            : plan.color === 'purple'
-                            ? 'bg-purple-100 dark:bg-purple-500/20'
-                            : plan.color === 'green'
-                            ? 'bg-green-100 dark:bg-green-500/20'
-                            : 'bg-orange-100 dark:bg-orange-500/20'
-                        }`}
-                      >
-                        <Icon
-                          className={`h-6 w-6 ${
-                            plan.color === 'blue'
-                              ? 'text-blue-600 dark:text-blue-400'
-                              : plan.color === 'purple'
-                              ? 'text-purple-600 dark:text-purple-400'
-                              : plan.color === 'green'
-                              ? 'text-green-600 dark:text-green-400'
-                              : 'text-orange-600 dark:text-orange-400'
-                          }`}
-                        />
                       </div>
-                      <CardTitle className="font-headline text-2xl text-gray-900 dark:text-white">
-                        {plan.name}
-                      </CardTitle>
+                    )}
+                    <div className="flex items-start justify-between gap-4 mb-5">
+                      <div className="flex min-w-0 items-center gap-4">
+                        <PlanCardLogo
+                          icon={Icon}
+                          tone={
+                            Icon === SeaJourneyCrewFreeIcon
+                              ? 'free'
+                              : plan.color === 'purple'
+                                ? 'plus'
+                                : 'standard'
+                          }
+                        />
+                        <div className="min-w-0">
+                          <CardTitle className="font-headline text-2xl leading-tight text-gray-900 dark:text-white">
+                            {plan.name}
+                          </CardTitle>
+                          {showVesselPlans ? (
+                            <p className="mt-1 text-sm text-gray-500 dark:text-slate-400">
+                              {plan.color === 'purple' ? 'Full vessel suite' : 'Core vessel tools'}
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+                      {plan.priceLine ? (
+                        <div className="shrink-0 text-right">
+                          <p className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white">
+                            {plan.price}
+                          </p>
+                          <p className="text-sm font-semibold text-gray-600 dark:text-slate-400">
+                            {plan.priceSuffix}
+                          </p>
+                        </div>
+                      ) : null}
                     </div>
-                    <div className="flex items-baseline gap-2 mb-2">
-                      <span className="text-5xl font-bold tracking-tight text-gray-900 dark:text-white">
-                        {plan.price}
-                      </span>
-                      <span className="text-base font-semibold text-gray-600 dark:text-slate-400">
-                        {plan.priceSuffix}
-                      </span>
-                    </div>
+                    {plan.priceLine ? (
+                      <p className="text-sm font-medium text-gray-600 dark:text-slate-300 mb-2">
+                        {plan.priceLine}
+                      </p>
+                    ) : (
+                      <div className="flex items-baseline gap-2 mb-2">
+                        <span className="text-5xl font-bold tracking-tight text-gray-900 dark:text-white">
+                          {plan.price}
+                        </span>
+                        <span className="text-base font-semibold text-gray-600 dark:text-slate-400">
+                          {plan.priceSuffix}
+                        </span>
+                      </div>
+                    )}
                     {plan.trialLabel && plan.priceId && !plan.comingSoon && (
                       <p className="text-sm font-medium text-emerald-600 dark:text-emerald-400 mb-1">
                         {plan.trialLabel}
@@ -616,37 +492,27 @@ export default function MembershipCTA() {
                       {plan.description}
                     </CardDescription>
                   </CardHeader>
-                  <CardContent className="border-t border-gray-200 dark:border-white/10 pt-6 pb-6">
-                    <ul className="space-y-4 text-sm">
+                  <CardContent className="border-t border-gray-200 dark:border-white/10 pt-5 pb-5">
+                    <ul className={`text-sm ${showVesselPlans ? 'space-y-2.5' : 'space-y-4'}`}>
+                      {plan.everythingInStandardPlus ? (
+                        <li className="font-semibold text-gray-800 dark:text-white/95">
+                          Everything in Standard, plus:
+                        </li>
+                      ) : null}
                       {plan.features.map((feature, idx) => (
-                        <li
-                          key={idx}
-                          className="flex items-start gap-3"
-                        >
-                          <div
-                            className={`mt-0.5 h-5 w-5 rounded-full flex items-center justify-center flex-shrink-0 ${
+                        <li key={idx} className="flex items-start gap-2.5">
+                          <Check
+                            className={`mt-0.5 h-4 w-4 shrink-0 ${
                               plan.color === 'blue'
-                                ? 'bg-blue-100 dark:bg-blue-500/20'
+                                ? 'text-blue-600 dark:text-blue-400'
                                 : plan.color === 'purple'
-                                ? 'bg-purple-100 dark:bg-purple-500/20'
+                                ? 'text-purple-600 dark:text-purple-400'
                                 : plan.color === 'green'
-                                ? 'bg-green-100 dark:bg-green-500/20'
-                                : 'bg-orange-100 dark:bg-orange-500/20'
+                                ? 'text-green-600 dark:text-green-400'
+                                : 'text-orange-600 dark:text-orange-400'
                             }`}
-                          >
-                            <Check
-                              className={`h-3 w-3 ${
-                                plan.color === 'blue'
-                                  ? 'text-blue-600 dark:text-blue-400'
-                                  : plan.color === 'purple'
-                                  ? 'text-purple-600 dark:text-purple-400'
-                                  : plan.color === 'green'
-                                  ? 'text-green-600 dark:text-green-400'
-                                  : 'text-orange-600 dark:text-orange-400'
-                              }`}
-                            />
-                          </div>
-                          <span className="text-gray-700 dark:text-white/90">
+                          />
+                          <span className="text-gray-700 dark:text-white/90 leading-snug">
                             {feature}
                           </span>
                         </li>
@@ -654,7 +520,13 @@ export default function MembershipCTA() {
                     </ul>
                   </CardContent>
                   <CardFooter className="pt-0">
-                    {isCurrent ? (
+                    {plan.catalogKey === 'free' ? (
+                      <CrewFreeStoreLinks
+                        className="w-full"
+                        noteClassName="text-gray-500 dark:text-white/60"
+                        buttonClassName="h-12 border-gray-300 bg-gray-100 text-gray-900 hover:bg-gray-200 dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+                      />
+                    ) : isCurrent ? (
                     <Button
                       asChild
                         className="w-full rounded-xl text-base font-semibold h-12 bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-700 text-white border-0 shadow-lg"
@@ -681,7 +553,7 @@ export default function MembershipCTA() {
                       <Button
                         onClick={() => handlePurchase(plan)}
                         disabled={
-                          !plan.priceId ||
+                          (plan.catalogKey !== 'free' && !plan.priceId) ||
                           purchasingPlan === plan.name
                         }
                       className={`w-full rounded-xl text-base font-semibold h-12 ${
@@ -712,30 +584,33 @@ export default function MembershipCTA() {
           })}
         </div>
 
-        {/* Additional CTA Section */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.5, delay: 0.4 }}
-          className="mt-16 text-center"
-        >
-          <div
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-full border"
-            style={{
-              backgroundColor: 'rgba(59, 130, 246, 0.1)',
-              borderColor: 'rgba(59, 130, 246, 0.3)',
-            }}
-          >
-            <Shield className="h-5 w-5 text-blue-400" />
-            <p className="text-blue-200 font-medium">
-              <span className="text-white font-bold">
-                Cancel anytime
-              </span>{' '}
-              - Flexible billing
-            </p>
+        {showVesselPlans ? (
+          <div className="mx-auto mt-12 max-w-2xl space-y-2 text-center text-sm text-blue-100/90">
+            <p>{VESSEL_MULTI_VESSEL_NOTE}</p>
+            <p>{VESSEL_SEAT_BILLING_NOTE}</p>
           </div>
-        </motion.div>
+        ) : (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.5, delay: 0.4 }}
+            className="mt-16 text-center"
+          >
+            <div
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-full border"
+              style={{
+                backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                borderColor: 'rgba(59, 130, 246, 0.3)',
+              }}
+            >
+              <Shield className="h-5 w-5 text-blue-400" />
+              <p className="text-blue-200 font-medium">
+                <span className="text-white font-bold">Cancel anytime</span> - Flexible billing
+              </p>
+            </div>
+          </motion.div>
+        )}
       </div>
     </section>
   );

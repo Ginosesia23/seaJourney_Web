@@ -488,7 +488,7 @@ export default function AdminAccountTransferPage() {
     <div className="flex flex-col gap-4">
       <DashboardQuickLinks
         links={[
-          { href: '/dashboard/users', label: 'User lookup', icon: UserSearch },
+          { href: '/dashboard/crew-subscriptions', label: 'Crew accounts', icon: UserSearch },
         ]}
       />
 
@@ -668,7 +668,7 @@ export default function AdminAccountTransferPage() {
                         href={`/dashboard/users/${emailCheck.existingUser?.id}`}
                         className="underline"
                       >
-                        User lookup
+                        the account profile
                       </Link>{' '}
                       first, then retry.
                     </p>

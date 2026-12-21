@@ -158,8 +158,8 @@ function tierBucket(raw: string | null | undefined): TierFilter {
 
 function tierLabel(raw: string | null | undefined): string {
   const t = (raw || '').toLowerCase();
-  if (t === 'premium') return 'Crew Premium';
-  if (t === 'pro' || t === 'professional') return 'Crew Professional';
+  if (t === 'premium') return 'Crew Paid';
+  if (t === 'pro' || t === 'professional') return 'Crew Professional (grandfathered)';
   if (t === 'crew_limited') return 'Crew Limited';
   if (t === 'vessel_linked') return 'Vessel linked';
   if (!t || t === 'free' || t === 'basic' || t === 'crew') return 'Free / Basic';
@@ -965,10 +965,10 @@ export default function CrewAnalyticsPage() {
                     All plans
                   </SelectItem>
                   <SelectItem value="premium" className="text-xs">
-                    Crew Premium
+                    Crew Paid
                   </SelectItem>
                   <SelectItem value="pro" className="text-xs">
-                    Crew Professional
+                    Crew Professional (grandfathered)
                   </SelectItem>
                   <SelectItem value="free" className="text-xs">
                     Free / Basic

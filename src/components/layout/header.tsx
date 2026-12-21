@@ -2,7 +2,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useTheme } from 'next-themes';
+import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { Menu, X, LogOut, LayoutDashboard, ChevronDown, User } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -117,26 +118,13 @@ const Header = () => {
 
   const displayName = getDisplayName();
 
-  const isLandingPage = pathname === '/';
-  const isDarkPage = pathname === '/' || 
-                     pathname === '/how-to-use' || 
-                     pathname.startsWith('/how-to-use') ||
-                     pathname === '/offers' ||
-                     pathname.startsWith('/offers');
+  const { resolvedTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const isDarkPage = mounted && resolvedTheme === 'dark';
 
   return (
-    <header 
-      className="sticky top-0 z-50 w-full border-b backdrop-blur-md"
-      style={{
-        backgroundColor: isLandingPage 
-          ? 'rgba(0, 11, 21, 0.8)' 
-          : isDarkPage 
-            ? '#000b15' 
-            : undefined,
-        borderColor: isDarkPage ? 'rgba(255, 255, 255, 0.1)' : undefined,
-        color: isDarkPage ? '#ffffff' : undefined,
-      }}
-    >
+    <header className="wk-site-header sticky top-0 z-50 w-full border-b [--header-foreground:210_40%_15%] dark:[--header-foreground:210_40%_98%]">
       <div className="container mx-auto flex h-16 items-center justify-between px-4 sm:px-6 lg:px-8">
         <Logo className={isDarkPage ? "text-white" : "text-header-foreground"} />
 
@@ -219,7 +207,7 @@ const Header = () => {
             </SheetTrigger>
             <SheetContent
               side="right"
-              className="w-[300px]"
+              className="w-[300px] [--header-foreground:210_40%_15%] dark:[--header-foreground:210_40%_98%]"
               style={{
                 backgroundColor: isDarkPage ? '#000b15' : undefined,
                 color: isDarkPage ? '#ffffff' : undefined,

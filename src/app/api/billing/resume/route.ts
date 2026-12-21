@@ -28,6 +28,13 @@ export async function POST(req: Request) {
   }
 
   try {
+    // If a leftover paused personal plan still needs an explicit resume,
+    // unpause Stripe collection and clear pause markers. Sign-off also resumes.
+    const { resumeCrewPersonalPlanForUser } = await import(
+      '@/lib/crew-personal-plan-on-vessel'
+    );
+    await resumeCrewPersonalPlanForUser(user.id);
+
     const sub = await resumeStripeSubscriptionForUser(user.id);
     return NextResponse.json({ success: true, subscriptionId: sub.id });
   } catch (e: unknown) {
