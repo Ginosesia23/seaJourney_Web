@@ -864,8 +864,7 @@ export function CrewRecordDocumentsPanel({
           <p className="text-sm text-muted-foreground mt-0.5">
             {selfUpload
               ? 'Upload digital copies of testimonials and papers from before SeaJourney — keep everything in one place.'
-              : 'Attach testimonials or other files you already have — including ones created before SeaJourney.'}
-            {!selfUpload && who ? ` ${who} will see them with a badge.` : ''}
+              : 'Attach files you already have, including papers from before SeaJourney.'}
           </p>
         </div>
         <div className="flex items-center gap-2">

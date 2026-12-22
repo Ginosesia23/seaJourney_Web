@@ -100,6 +100,7 @@ type VesselAccountRow = {
   totalCrewCount: number;
   billableSeats: number;
   grandfatheredSeats: number;
+  isTesting: boolean;
 };
 
 function statusClass(status: string) {
@@ -138,6 +139,7 @@ export default function VesselAccountsPage() {
   const [planFilter, setPlanFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [kindFilter, setKindFilter] = useState('all');
+  const [testingFilter, setTestingFilter] = useState('hide');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
   const [stripeAccount, setStripeAccount] = useState<AdminManageAccount | null>(null);
@@ -188,7 +190,7 @@ export default function VesselAccountsPage() {
           supabase
             .from('users')
             .select(
-              'id, email, first_name, last_name, subscription_tier, subscription_status, stripe_customer_id, stripe_subscription_id, current_period_end, cancel_at_period_end, pending_subscription_tier, pending_change_effective_at, active_vessel_id',
+              'id, email, first_name, last_name, subscription_tier, subscription_status, stripe_customer_id, stripe_subscription_id, current_period_end, cancel_at_period_end, pending_subscription_tier, pending_change_effective_at, active_vessel_id, is_testing',
             )
             .eq('role', 'vessel'),
         ]);
@@ -276,6 +278,7 @@ export default function VesselAccountsPage() {
           totalCrewCount: totalCrew.get(vessel.id as string) || 0,
           billableSeats: totalCrew.get(vessel.id as string) || 0,
           grandfatheredSeats: grandfathered.get(vessel.id as string) || 0,
+          isTesting: manager?.is_testing === true,
         };
       });
 
@@ -303,6 +306,7 @@ export default function VesselAccountsPage() {
           totalCrewCount: 0,
           billableSeats: 0,
           grandfatheredSeats: 0,
+          isTesting: manager.is_testing === true,
         }));
 
       setRows([...vesselRows, ...unlinkedManagers]);
@@ -346,23 +350,26 @@ export default function VesselAccountsPage() {
       if (kindFilter === 'vessels' && !row.vesselId) return false;
       if (kindFilter === 'unmanaged' && !(row.vesselId && !row.managerId)) return false;
       if (kindFilter === 'unlinked' && row.vesselId) return false;
+      if (testingFilter === 'hide' && row.isTesting) return false;
+      if (testingFilter === 'only' && !row.isTesting) return false;
       if (!query) return true;
       return [row.vesselName, row.managerName, row.managerEmail]
         .join(' ')
         .toLowerCase()
         .includes(query);
     });
-  }, [rows, searchTerm, planFilter, statusFilter, kindFilter]);
+  }, [rows, searchTerm, planFilter, statusFilter, kindFilter, testingFilter]);
 
   const stats = useMemo(() => {
+    const liveRows = rows.filter((row) => !row.isTesting);
     const vessels = rows.filter((row) => row.vesselId).length;
-    const paid = rows.filter((row) =>
+    const paid = liveRows.filter((row) =>
       ['vessel_standard', 'vessel_plus', 'vessel_lite', 'vessel_basic', 'vessel_pro', 'vessel_fleet'].includes(
         row.subscriptionTier,
       ),
     ).length;
     const unmanaged = rows.filter((row) => row.vesselId && !row.managerId).length;
-    const cancelling = rows.filter((row) => row.cancelAtPeriodEnd).length;
+    const cancelling = liveRows.filter((row) => row.cancelAtPeriodEnd).length;
     return { vessels, paid, unmanaged, cancelling };
   }, [rows]);
 
@@ -591,7 +598,7 @@ export default function VesselAccountsPage() {
         icon={Ship}
         breadcrumb="Vessel accounts"
         title="Vessel accounts"
-        description="See every vessel and manager, check the plan and next payment, change billing, and review seats from one page."
+        description="See every vessel and manager, check the plan and next payment, change billing, and review seats from one page. Paid and cancelling counts exclude testing accounts."
       />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -694,6 +701,16 @@ export default function VesselAccountsPage() {
             <SelectItem value="unlinked">Managers without a vessel</SelectItem>
           </SelectContent>
         </Select>
+        <Select value={testingFilter} onValueChange={setTestingFilter}>
+          <SelectTrigger className="h-8 w-full text-xs lg:w-[150px]">
+            <SelectValue placeholder="Testing" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="hide">Hide testing</SelectItem>
+            <SelectItem value="all">Any testing flag</SelectItem>
+            <SelectItem value="only">Testing only</SelectItem>
+          </SelectContent>
+        </Select>
         <p className="text-xs text-muted-foreground lg:ml-auto">
           {filteredRows.length} of {rows.length} shown
         </p>
@@ -736,7 +753,14 @@ export default function VesselAccountsPage() {
                   onClick={() => setSelectedKey(row.key)}
                 >
                   <TableCell>
-                    <div className="text-sm font-medium">{row.vesselName}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="text-sm font-medium">{row.vesselName}</div>
+                      {row.isTesting ? (
+                        <span className="rounded border border-amber-500/40 px-1 text-[10px] text-amber-700">
+                          Testing
+                        </span>
+                      ) : null}
+                    </div>
                     {row.vesselId ? (
                       <div className="text-xs text-muted-foreground">
                         {row.isOfficial ? 'Official' : 'Unofficial'}
@@ -838,7 +862,14 @@ export default function VesselAccountsPage() {
           {selected ? (
             <>
               <SheetHeader>
-                <SheetTitle>{selected.vesselName}</SheetTitle>
+                <SheetTitle className="flex flex-wrap items-center gap-2">
+                  {selected.vesselName}
+                  {selected.isTesting ? (
+                    <span className="rounded border border-amber-500/40 px-1.5 text-[10px] font-normal text-amber-700">
+                      Testing
+                    </span>
+                  ) : null}
+                </SheetTitle>
                 <SheetDescription>
                   {selected.managerName} · {selected.managerEmail}
                 </SheetDescription>

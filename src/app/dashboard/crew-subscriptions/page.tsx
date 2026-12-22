@@ -135,7 +135,7 @@ export default function CrewAccountsPage() {
   const [planFilter, setPlanFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [verificationFilter, setVerificationFilter] = useState('all');
-  const [testingFilter, setTestingFilter] = useState('all');
+  const [testingFilter, setTestingFilter] = useState('hide');
   const [sortBy, setSortBy] = useState<'name' | 'lastLogin' | 'nextPayment'>('lastLogin');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
@@ -348,11 +348,12 @@ export default function CrewAccountsPage() {
   ]);
 
   const stats = useMemo(() => {
-    const paid = rows.filter((row) =>
+    const liveRows = rows.filter((row) => !row.isTesting);
+    const paid = liveRows.filter((row) =>
       ['premium', 'standard', 'professional', 'pro'].includes(row.subscriptionTier),
     ).length;
-    const pastDue = rows.filter((row) => row.subscriptionStatus === 'past-due').length;
-    const cancelling = rows.filter((row) => row.cancelAtPeriodEnd).length;
+    const pastDue = liveRows.filter((row) => row.subscriptionStatus === 'past-due').length;
+    const cancelling = liveRows.filter((row) => row.cancelAtPeriodEnd).length;
     return { total: rows.length, paid, pastDue, cancelling };
   }, [rows]);
 
@@ -485,7 +486,7 @@ export default function CrewAccountsPage() {
         icon={Users}
         breadcrumb="Crew accounts"
         title="Crew accounts"
-        description="Find crew and captain accounts, check the current plan and next payment, and change billing without leaving this page."
+        description="Find crew and captain accounts, check the current plan and next payment, and change billing without leaving this page. Paid, past due, and cancelling counts exclude testing accounts."
         actions={
           <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" asChild>
             <Link href="/dashboard/users/transfer">

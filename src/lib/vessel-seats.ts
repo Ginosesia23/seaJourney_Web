@@ -13,6 +13,7 @@ import {
   seatTierForVesselTier,
   vesselMonthlyTotalGbp,
 } from '@/lib/vessel-plans';
+import { coverageApprovalCoversStay } from '@/lib/vessel-stay-approval';
 
 export type VesselSeatAssignment = {
   id: string;
@@ -30,7 +31,7 @@ export type VesselSeatAssignment = {
 export async function listVesselSeatAssignments(vesselId: string): Promise<VesselSeatAssignment[]> {
   const { data: assignments, error } = await supabaseAdmin
     .from('vessel_assignments')
-    .select('id, user_id, start_date, grandfather_crew_boost, plus_premium_included, seat_billing_approved')
+    .select('id, user_id, start_date, created_at, grandfather_crew_boost, plus_premium_included, seat_billing_approved')
     .eq('vessel_id', vesselId)
     .is('end_date', null)
     .order('start_date', { ascending: true });
@@ -61,16 +62,29 @@ export async function listVesselSeatAssignments(vesselId: string): Promise<Vesse
   }
 
   const coverageRequired = await vesselSeatRequiresCoverage(vesselId);
-  const approvedCoverage = new Set<string>();
+  const coverageByCrew = new Map<
+    string,
+    {
+      status: string | null;
+      reviewed_at: string | null;
+      updated_at: string | null;
+      created_at: string | null;
+    }
+  >();
   if (userIds.length > 0) {
     const { data: coverageRows, error: coverageError } = await supabaseAdmin
       .from('vessel_plan_coverage_requests')
-      .select('crew_user_id, status')
+      .select('crew_user_id, status, reviewed_at, updated_at, created_at')
       .eq('vessel_id', vesselId)
       .in('crew_user_id', userIds);
     if (coverageError) throw new Error(coverageError.message);
     for (const row of coverageRows || []) {
-      if (row.status === 'approved') approvedCoverage.add(row.crew_user_id as string);
+      coverageByCrew.set(row.crew_user_id as string, {
+        status: (row.status as string | null) ?? null,
+        reviewed_at: (row.reviewed_at as string | null) ?? null,
+        updated_at: (row.updated_at as string | null) ?? null,
+        created_at: (row.created_at as string | null) ?? null,
+      });
     }
   }
 
@@ -78,7 +92,14 @@ export async function listVesselSeatAssignments(vesselId: string): Promise<Vesse
     const u = usersById.get(a.user_id as string);
     const grandfather = Boolean(a.grandfather_crew_boost);
     const seatBillingApproved = Boolean(a.seat_billing_approved);
-    const coverageApproved = approvedCoverage.has(a.user_id as string);
+    const coverage = coverageByCrew.get(a.user_id as string);
+    const coverageApproved = coverageApprovalCoversStay({
+      status: coverage?.status,
+      reviewedAt: coverage?.reviewed_at,
+      updatedAt: coverage?.updated_at,
+      createdAt: coverage?.created_at,
+      stayCreatedAt: (a.created_at as string | null) ?? null,
+    });
     return {
       id: a.id as string,
       userId: a.user_id as string,
@@ -185,6 +206,11 @@ export async function approveVesselSeatBilling(opts: {
     '@/lib/crew-personal-plan-on-vessel'
   );
   await reconcileCrewPersonalPlanForUser(opts.crewUserId);
+
+  const { ensureApprovedCrewVesselAccess } = await import(
+    '@/lib/vessel-crew-access.server'
+  );
+  await ensureApprovedCrewVesselAccess(opts.crewUserId, opts.vesselId);
 
   const { data: vessel } = await supabaseAdmin
     .from('vessels')

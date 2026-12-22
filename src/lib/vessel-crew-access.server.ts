@@ -4,11 +4,22 @@ import { managerForVessel } from '@/lib/crew-vessel-feature-boost.server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import {
   isAutoGrantedVesselAccessNote,
+  isJoinGrantedVesselAccessNote,
+  isVesselManagedAccessNote,
+  VESSEL_JOIN_ACCESS_MARKER,
   VESSEL_PLAN_ACCESS_MARKER,
 } from '@/lib/vessel-crew-access';
 import { hasApprovedVesselPlanCoverage } from '@/lib/vessel-plan-coverage';
+import { listVesselSeatAssignments } from '@/lib/vessel-seats';
 
-export { isAutoGrantedVesselAccessNote, VESSEL_PLAN_ACCESS_MARKER };
+export {
+  isAutoGrantedVesselAccessNote,
+  isJoinGrantedVesselAccessNote,
+  VESSEL_JOIN_ACCESS_MARKER,
+  VESSEL_PLAN_ACCESS_MARKER,
+};
+
+const JOIN_ACCESS_NOTES = `${VESSEL_JOIN_ACCESS_MARKER} Auto-approved when the vessel approved this crew stay`;
 
 /** Crew sits under this vessel's subscription (coverage, paused plan, or linked account). */
 export async function isCrewUnderVesselSubscription(
@@ -185,9 +196,176 @@ export async function syncVesselCoveredCrewAccess(
   }
 }
 
+async function writeApprovedVesselCrewAccess(opts: {
+  crewUserId: string;
+  vesselId: string;
+  notes: string;
+}): Promise<{ granted: boolean; reason?: string }> {
+  const manager = await managerForVessel(opts.vesselId);
+  if (!manager?.id) return { granted: false, reason: 'no_manager' };
+
+  const { data: vessel } = await supabaseAdmin
+    .from('vessels')
+    .select('name')
+    .eq('id', opts.vesselId)
+    .maybeSingle();
+  const vesselName = (vessel?.name as string | undefined)?.trim() || 'Vessel';
+
+  const { data: existing, error: lookupError } = await supabaseAdmin
+    .from('vessel_sea_time_access_requests')
+    .select('id, status, notes, vessel_id')
+    .eq('vessel_user_id', manager.id)
+    .eq('crew_user_id', opts.crewUserId)
+    .maybeSingle();
+
+  if (lookupError) {
+    console.error('[vessel-crew-access] lookup failed', lookupError);
+    return { granted: false, reason: 'lookup_failed' };
+  }
+
+  if (!existing) {
+    const { error } = await supabaseAdmin.from('vessel_sea_time_access_requests').insert({
+      vessel_user_id: manager.id,
+      crew_user_id: opts.crewUserId,
+      vessel_id: opts.vesselId,
+      vessel_name: vesselName,
+      status: 'approved',
+      notes: opts.notes,
+    });
+    if (error) {
+      console.error('[vessel-crew-access] insert failed', error);
+      return { granted: false, reason: 'insert_failed' };
+    }
+    return { granted: true };
+  }
+
+  const keepManualNotes =
+    existing.status === 'approved' &&
+    !isVesselManagedAccessNote(existing.notes) &&
+    existing.vessel_id === opts.vesselId;
+
+  if (keepManualNotes) return { granted: true };
+
+  const { error } = await supabaseAdmin
+    .from('vessel_sea_time_access_requests')
+    .update({
+      status: 'approved',
+      vessel_id: opts.vesselId,
+      vessel_name: vesselName,
+      notes:
+        isVesselManagedAccessNote(existing.notes) || existing.status !== 'approved'
+          ? opts.notes
+          : existing.notes,
+      rejection_reason: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', existing.id);
+
+  if (error) {
+    console.error('[vessel-crew-access] update failed', error);
+    return { granted: false, reason: 'update_failed' };
+  }
+  return { granted: true };
+}
+
+/** Vessel approval of the current stay grants this vessel's crew records. */
+export async function ensureApprovedCrewVesselAccess(
+  crewUserId: string,
+  vesselId: string,
+): Promise<{ granted: boolean; reason?: string }> {
+  if (!crewUserId || !vesselId) return { granted: false, reason: 'missing_ids' };
+  return writeApprovedVesselCrewAccess({
+    crewUserId,
+    vesselId,
+    notes: JOIN_ACCESS_NOTES,
+  });
+}
+
+export async function revokeAutoApprovedCrewVesselAccess(
+  crewUserId: string,
+  vesselId: string,
+): Promise<void> {
+  const { data: rows, error } = await supabaseAdmin
+    .from('vessel_sea_time_access_requests')
+    .select('id, notes, vessel_id')
+    .eq('crew_user_id', crewUserId)
+    .eq('vessel_id', vesselId)
+    .eq('status', 'approved');
+
+  if (error) {
+    console.error('[vessel-crew-access] join revoke lookup failed', error);
+    return;
+  }
+
+  const ids = (rows || [])
+    .filter((row) => isVesselManagedAccessNote(row.notes))
+    .map((row) => row.id as string);
+  if (ids.length === 0) return;
+
+  const { error: updateError } = await supabaseAdmin
+    .from('vessel_sea_time_access_requests')
+    .update({
+      status: 'rejected',
+      rejection_reason: 'Vessel has not approved this crew stay',
+      updated_at: new Date().toISOString(),
+    })
+    .in('id', ids);
+
+  if (updateError) {
+    console.error('[vessel-crew-access] join revoke failed', updateError);
+  }
+}
+
+/** Keep vessel data access aligned with current approved stays. */
+export async function syncApprovedCrewVesselAccess(vesselId: string): Promise<void> {
+  if (!vesselId) return;
+  const seats = await listVesselSeatAssignments(vesselId);
+  for (const seat of seats) {
+    if (seat.billable) {
+      await ensureApprovedCrewVesselAccess(seat.userId, vesselId);
+    } else {
+      await revokeAutoApprovedCrewVesselAccess(seat.userId, vesselId);
+    }
+  }
+}
+
+async function currentStayIsApproved(
+  vesselUserId: string,
+  crewUserId: string,
+): Promise<boolean | null> {
+  const { data: vessels } = await supabaseAdmin
+    .from('vessels')
+    .select('id')
+    .eq('vessel_manager_id', vesselUserId);
+  const vesselIds = (vessels || []).map((row) => row.id as string).filter(Boolean);
+  if (vesselIds.length === 0) return null;
+
+  const { data: assignments } = await supabaseAdmin
+    .from('vessel_assignments')
+    .select('vessel_id')
+    .eq('user_id', crewUserId)
+    .in('vessel_id', vesselIds)
+    .is('end_date', null);
+
+  const activeVesselIds = [
+    ...new Set((assignments || []).map((row) => row.vessel_id as string).filter(Boolean)),
+  ];
+  if (activeVesselIds.length === 0) return null;
+
+  for (const vesselId of activeVesselIds) {
+    const seats = await listVesselSeatAssignments(vesselId);
+    if (seats.some((seat) => seat.userId === crewUserId && seat.billable)) {
+      await ensureApprovedCrewVesselAccess(crewUserId, vesselId);
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * True when the vessel account has an approved data-sharing request for this crew member.
- * This is the same consent gate used for personal sea-time logs and testimonials.
+ * True when the vessel may view this crew member's records for the current vessel.
+ * An approved current stay grants access automatically. Past members keep a
+ * previously approved access row.
  */
 export async function hasApprovedVesselCrewAccess(
   vesselUserId: string,
@@ -195,6 +373,10 @@ export async function hasApprovedVesselCrewAccess(
 ): Promise<boolean> {
   if (!vesselUserId || !crewUserId) return false;
   if (vesselUserId === crewUserId) return true;
+
+  const stayApproved = await currentStayIsApproved(vesselUserId, crewUserId);
+  if (stayApproved === true) return true;
+  if (stayApproved === false) return false;
 
   const { data } = await supabaseAdmin
     .from('vessel_sea_time_access_requests')

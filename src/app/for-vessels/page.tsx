@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
@@ -25,10 +26,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { FeatureDirectory, type Feature } from '@/components/wk/feature-directory';
+import { getStripeProducts, type StripeProduct } from '@/app/actions';
+import { overlayCatalogAndStripePrice } from '@/lib/subscription-tier-pricing';
 import {
   VESSEL_PLAN_CARDS,
   VESSEL_MULTI_VESSEL_NOTE,
   VESSEL_SEAT_BILLING_NOTE,
+  vesselCheckoutFieldsFromCard,
 } from '@/lib/vessel-plans';
 import { SeaJourneyPlusIcon } from '@/components/icons/seajourney-plus-icon';
 import { SeaJourneyStandardIcon } from '@/components/icons/seajourney-standard-icon';
@@ -52,9 +56,9 @@ const LINKED_ACCOUNT_FEATURES: Feature[] = [
   {
     Icon: Shield,
     title: 'Vessel-paid seats',
-    description: 'Cover crew app access through the vessel’s subscription.',
+    description: 'Cover the same crew app through any SeaJourney vessel plan.',
     color: '#16a34a',
-    tier: 'SeaJourney Plus',
+    tier: 'SeaJourney Standard',
   },
 ];
 
@@ -99,6 +103,7 @@ const OPERATIONS_FEATURES: Feature[] = [
     title: 'Daily state logs',
     description: 'Record daily vessel activity and crew leave in a shared calendar.',
     color: '#3b82f6',
+    tier: 'SeaJourney Standard',
   },
 ];
 
@@ -139,18 +144,21 @@ const CREW_FEATURES: Feature[] = [
     title: 'Crew management',
     description: 'Invite crew and review their assignments, sea time and certificates.',
     color: '#0ea5e9',
+    tier: 'SeaJourney Standard',
   },
   {
     Icon: CheckCircle2,
     title: 'Assignment dates',
     description: 'Check arrival and departure dates for each crew assignment.',
     color: '#16a34a',
+    tier: 'SeaJourney Standard',
   },
   {
     Icon: FileSignature,
     title: 'Captain sign-off',
     description: 'Sign sea service testimonials digitally and issue verification codes.',
     color: '#3b82f6',
+    tier: 'SeaJourney Standard',
   },
   {
     Icon: BarChart3,
@@ -176,18 +184,23 @@ const CREW_FEATURES: Feature[] = [
   },
 ];
 
-const PLANS = VESSEL_PLAN_CARDS.map((card) => ({
-  name: card.name,
-  slug: card.catalogKey,
-  price: card.priceMonthly,
-  priceSuffix: card.priceSuffixMonthly,
-  priceLine: card.priceLineMonthly,
-  summary: card.description,
-  highlights: card.everythingInStandardPlus
-    ? [...card.features, 'Everything in SeaJourney Standard']
-    : card.features,
-  isPlus: card.tier === 'vessel_plus',
-}));
+function vesselPlansFromCatalog(prices: StripeProduct[] | null) {
+  return VESSEL_PLAN_CARDS.map((card) => {
+    const fields = vesselCheckoutFieldsFromCard(card, 'monthly');
+    const overlaid = overlayCatalogAndStripePrice(fields, prices);
+    return {
+      name: card.name,
+      slug: card.catalogKey,
+      price: overlaid.price,
+      priceSuffix: overlaid.priceSuffix ?? card.priceSuffixMonthly,
+      priceLine: overlaid.priceLine ?? card.priceLineMonthly,
+      summary: card.description,
+      features: card.features,
+      everythingInStandardPlus: card.everythingInStandardPlus,
+      isPlus: card.tier === 'vessel_plus',
+    };
+  });
+}
 
 const categories = [
   { id: 'operations', title: 'Vessel operations', features: OPERATIONS_FEATURES },
@@ -208,53 +221,55 @@ export default function ForVesselsPage() {
           {PLANS.map((plan) => (
             <div
               key={plan.slug}
-              className="flex h-full flex-col rounded-2xl p-6 sm:p-8"
+              className="flex h-full flex-col rounded-2xl p-5"
               style={{
                 backgroundColor: 'var(--wk-card)',
                 border: '1px solid var(--wk-line)',
                 boxShadow: 'var(--wk-shadow-md)',
               }}
             >
-              <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
-                <div className="flex min-w-0 items-center gap-4">
+              <div className="mb-3 flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
                   <PlanCardLogo
                     icon={plan.isPlus ? SeaJourneyPlusIcon : SeaJourneyStandardIcon}
                     tone={plan.isPlus ? 'plus' : 'standard'}
+                    className="h-11 w-11 rounded-xl"
+                    iconClassName="h-6 w-6"
                   />
                   <div className="min-w-0">
                     <h3
-                      className="text-xl font-bold leading-tight"
+                      className="text-lg font-semibold leading-tight"
                       style={{ color: 'var(--wk-text)' }}
                     >
                       {plan.name}
                     </h3>
-                    <p className="mt-1 text-sm" style={{ color: 'var(--wk-text-muted)' }}>
+                    <p className="mt-0.5 text-xs" style={{ color: 'var(--wk-text-muted)' }}>
                       {plan.isPlus ? 'Full vessel suite' : 'Core vessel tools'}
                     </p>
                   </div>
                 </div>
                 <div className="shrink-0 text-right">
                   <p
-                    className="text-2xl font-bold tracking-tight"
+                    className="text-xl font-bold tracking-tight"
                     style={{ color: 'var(--wk-text)' }}
                   >
                     {plan.price}
                   </p>
-                  <p className="text-sm font-semibold" style={{ color: 'var(--wk-text-muted)' }}>
+                  <p className="text-xs font-medium" style={{ color: 'var(--wk-text-muted)' }}>
                     {plan.priceSuffix}
                   </p>
                 </div>
               </div>
               <p
-                className="text-sm font-medium leading-snug"
+                className="text-xs font-medium leading-snug"
                 style={{ color: 'var(--wk-text-muted)' }}
               >
                 {plan.priceLine}
               </p>
-              <p className="mt-2 text-sm leading-relaxed" style={{ color: 'var(--wk-text-soft)' }}>
+              <p className="mt-2 text-sm leading-snug" style={{ color: 'var(--wk-text-soft)' }}>
                 {plan.summary}
               </p>
-              <ul className="mt-5 flex-1 space-y-2">
+              <ul className="mt-4 flex-1 space-y-2 border-t border-[color:var(--wk-line)] pt-4">
                 {plan.highlights.map((item) => (
                   <li
                     key={item}
@@ -262,7 +277,7 @@ export default function ForVesselsPage() {
                     style={{ color: 'var(--wk-text-soft)' }}
                   >
                     <Check
-                      className="mt-0.5 h-4 w-4 shrink-0"
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
                       style={{ color: 'var(--wk-good)' }}
                     />
                     {item}

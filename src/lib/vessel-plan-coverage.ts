@@ -9,6 +9,7 @@ import {
   sendVesselPlanCoverageRequestEmail,
 } from '@/lib/subscription-emails';
 import { managerForVessel } from '@/lib/crew-vessel-feature-boost.server';
+import { coverageApprovalCoversStay } from '@/lib/vessel-stay-approval';
 
 export type VesselPlanCoverageStatus = 'pending' | 'approved' | 'rejected';
 
@@ -68,12 +69,77 @@ export async function getCoverageRequest(
   return (data as VesselPlanCoverageRequest | null) ?? null;
 }
 
+async function currentOpenStay(
+  crewUserId: string,
+  vesselId: string,
+): Promise<{ id: string; created_at: string | null } | null> {
+  const { data, error } = await supabaseAdmin
+    .from('vessel_assignments')
+    .select('id, created_at')
+    .eq('user_id', crewUserId)
+    .eq('vessel_id', vesselId)
+    .is('end_date', null)
+    .order('start_date', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    console.error('[plan-coverage] open stay lookup failed', error);
+    return null;
+  }
+  if (!data?.id) return null;
+  return {
+    id: data.id as string,
+    created_at: (data.created_at as string | null) ?? null,
+  };
+}
+
 export async function hasApprovedVesselPlanCoverage(
   crewUserId: string,
   vesselId: string,
 ): Promise<boolean> {
   const row = await getCoverageRequest(crewUserId, vesselId);
-  return row?.status === 'approved';
+  if (row?.status !== 'approved') return false;
+  const stay = await currentOpenStay(crewUserId, vesselId);
+  if (!stay) return false;
+  return coverageApprovalCoversStay({
+    status: row.status,
+    reviewedAt: row.reviewed_at,
+    updatedAt: row.updated_at,
+    createdAt: row.created_at,
+    stayCreatedAt: stay.created_at,
+  });
+}
+
+/** Drop last stay's seat flags when this stay has not been approved yet. */
+export async function resetStaleStayApprovals(
+  crewUserId: string,
+  vesselId: string,
+): Promise<void> {
+  const stay = await currentOpenStay(crewUserId, vesselId);
+  if (!stay) return;
+  const coverage = await getCoverageRequest(crewUserId, vesselId);
+  const coverageStale =
+    coverage?.status === 'approved' &&
+    !coverageApprovalCoversStay({
+      status: coverage.status,
+      reviewedAt: coverage.reviewed_at,
+      updatedAt: coverage.updated_at,
+      createdAt: coverage.created_at,
+      stayCreatedAt: stay.created_at,
+    });
+  if (!coverageStale) return;
+
+  const { error } = await supabaseAdmin
+    .from('vessel_assignments')
+    .update({
+      seat_billing_approved: false,
+      plus_premium_included: false,
+      grandfather_crew_boost: false,
+    })
+    .eq('id', stay.id);
+  if (error) {
+    console.error('[plan-coverage] Failed to clear stale seat approval', error);
+  }
 }
 
 export async function crewHasOpenVesselAssignment(
@@ -250,7 +316,10 @@ export async function ensurePendingVesselPlanCoverageRequest(args: {
 
   const existing = await getCoverageRequest(args.crewUserId, args.vesselId);
   if (existing?.status === 'approved') {
-    return { request: existing, status: 'approved', created: false };
+    if (await hasApprovedVesselPlanCoverage(args.crewUserId, args.vesselId)) {
+      return { request: existing, status: 'approved', created: false };
+    }
+    // Last stay's approval does not carry over. Ask the vessel again.
   }
   if (existing?.status === 'pending') {
     await notifyVesselOfPendingRequest({

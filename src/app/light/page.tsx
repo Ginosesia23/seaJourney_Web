@@ -42,7 +42,7 @@ import Logo from '@/components/logo';
 import { AppStoreIcon } from '@/components/sections/cta';
 import { cn } from '@/lib/utils';
 import { catalogMonthlyPriceLabel } from '@/lib/subscription-tier-pricing';
-import { CREW_FREE_PLAN } from '@/lib/crew-plans';
+import { CREW_FREE_PLAN, CREW_PAID_PLAN } from '@/lib/crew-plans';
 import { SeaJourneyPlusIcon } from '@/components/icons/seajourney-plus-icon';
 import { SeaJourneyCrewFreeIcon } from '@/components/icons/seajourney-crew-free-icon';
 import { PlanCardLogo } from '@/components/icons/plan-card-logo';
@@ -1139,18 +1139,8 @@ const crewPlans: Array<{
     name: 'Crew Paid',
     price: catalogMonthlyPriceLabel('premium'),
     suffix: '/ month',
-    desc: 'All app features for crew without a paying vessel.',
-    features: [
-      'Everything in Crew Free',
-      'Personal AIS history and live tracking',
-      'Passage logbook',
-      'Bridge watch log',
-      'MCA forms and document generation',
-      'Visa tracker',
-      'Certificate expiry',
-      'Advanced analytics',
-      'Multi-format exports',
-    ],
+    desc: CREW_PAID_PLAN.description,
+    features: [...CREW_PAID_PLAN.features],
     icon: SeaJourneyPlusIcon,
     highlight: true,
     color: '#8b5cf6',
@@ -1203,7 +1193,7 @@ function Pricing() {
                   iconClassName="h-5 w-5"
                 />
                 <div>
-                  <div className="text-xl font-bold" style={{ color: PALETTE.ink }}>{p.name}</div>
+                  <div className="text-lg font-semibold" style={{ color: PALETTE.ink }}>{p.name}</div>
                   {p.badge && (
                     <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: PALETTE.warm }}>
                       {p.badge}
@@ -1213,7 +1203,7 @@ function Pricing() {
               </div>
               <p className="mt-3 text-sm" style={{ color: PALETTE.inkSoft }}>{p.desc}</p>
               <div className="mt-4 flex items-baseline gap-1.5">
-                <span className="text-4xl font-bold" style={{ color: PALETTE.ink }}>{p.price}</span>
+                <span className="text-2xl font-bold" style={{ color: PALETTE.ink }}>{p.price}</span>
                 <span className="text-sm" style={{ color: PALETTE.inkSoft }}>{p.suffix}</span>
               </div>
               <ul className="mt-6 space-y-2.5 text-sm">
@@ -1250,7 +1240,7 @@ function Pricing() {
         </div>
 
         <p className="mt-10 text-center text-sm" style={{ color: PALETTE.inkSoft }}>
-          Managing a fleet? Vessel plans start at {catalogMonthlyPriceLabel('vessel_lite')} / month.{' '}
+          Managing a fleet? Vessel plans start at {catalogMonthlyPriceLabel('vessel_standard')} / month.{' '}
           <Link href="/pricing" className="font-semibold underline" style={{ color: a.primary }}>
             See vessel plans
           </Link>

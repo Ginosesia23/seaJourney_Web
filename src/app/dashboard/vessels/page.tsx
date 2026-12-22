@@ -805,7 +805,7 @@ export default function VesselsPage() {
       
       toast({
         title: 'Vessel Resumed',
-        description: 'This vessel is now your active vessel. You can start logging new service.',
+        description: 'This vessel is now your active vessel. The vessel needs to approve your seat again before you are covered by their plan.',
       });
       
       router.refresh();

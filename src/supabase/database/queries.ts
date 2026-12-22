@@ -890,6 +890,7 @@ export async function getAllVesselAssignmentsByVessel(
     position: assignment.position || null,
     assignmentRole: assignment.assignment_role || null,
     onboard: assignment.onboard || false,
+    seatBillingApproved: assignment.seat_billing_approved === true,
     createdAt: timestampToISO(assignment.created_at),
     updatedAt: timestampToISO(assignment.updated_at),
   }));
@@ -1018,6 +1019,21 @@ export async function updateVesselAssignment(
     updateData.assignment_role = updates.assignmentRole;
   }
 
+  const { data: current } = await supabase
+    .from('vessel_assignments')
+    .select('end_date')
+    .eq('id', assignmentId)
+    .maybeSingle();
+
+  const leaving = updates.endDate !== undefined && updates.endDate !== null;
+  const reactivating = updates.endDate === null && !!current?.end_date;
+  // Approval belongs to the stay that just ended. A later rejoin must ask again.
+  if (leaving || reactivating) {
+    updateData.seat_billing_approved = false;
+    updateData.plus_premium_included = false;
+    updateData.grandfather_crew_boost = false;
+  }
+
   const { data, error } = await supabase
     .from('vessel_assignments')
     .update(updateData)
@@ -1028,8 +1044,12 @@ export async function updateVesselAssignment(
   if (error) throw error;
 
   if (updates.endDate !== undefined) {
-    scheduleCrewPlanReconcile(supabase, data.user_id);
-    scheduleVesselSeatSync(supabase, data.vessel_id as string, 'assignment_ended');
+    scheduleCrewPlanReconcile(supabase, data.user_id, data.vessel_id as string);
+    scheduleVesselSeatSync(
+      supabase,
+      data.vessel_id as string,
+      leaving ? 'assignment_ended' : 'assignment_reactivated',
+    );
   }
 
   return {

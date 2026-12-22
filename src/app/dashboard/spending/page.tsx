@@ -17,7 +17,7 @@ import { useDoc } from '@/supabase/database';
 import type { UserProfile } from '@/lib/types';
 import { getSubscriptionTierPricingMap } from '@/app/actions';
 import { lookupTierPriceGbp } from '@/lib/subscription-tier-pricing';
-import { countsTowardPaidMrr } from '@/supabase/database/subscription-helpers';
+import { countsTowardPaidMrr, excludeTestingAccounts } from '@/supabase/database/subscription-helpers';
 import { useToast } from '@/hooks/use-toast';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -183,17 +183,17 @@ export default function SpendingPage() {
     const [crewRes, vesselRes, tierPricing] = await Promise.all([
       supabase
         .from('users')
-        .select('subscription_status, subscription_tier, role, stripe_subscription_id, current_period_end')
+        .select('subscription_status, subscription_tier, role, stripe_subscription_id, current_period_end, is_testing')
         .neq('role', 'vessel'),
       supabase
         .from('users')
-        .select('subscription_status, subscription_tier, role, stripe_subscription_id, current_period_end')
+        .select('subscription_status, subscription_tier, role, stripe_subscription_id, current_period_end, is_testing')
         .eq('role', 'vessel'),
       getSubscriptionTierPricingMap(),
     ]);
 
     let mrr = 0;
-    for (const row of [...(crewRes.data || []), ...(vesselRes.data || [])]) {
+    for (const row of excludeTestingAccounts([...(crewRes.data || []), ...(vesselRes.data || [])])) {
       if (!countsTowardPaidMrr(row)) continue;
       const tier = String(row.subscription_tier || '');
       const price = lookupTierPriceGbp(tierPricing, tier);

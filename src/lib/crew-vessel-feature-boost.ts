@@ -1,11 +1,10 @@
 /**
- * While a crew account is on an active assignment, they inherit a feature
- * ceiling from the vessel manager's plan:
- *   Vessel Standard → limited vessel-managed app
- *   Vessel Plus / legacy Plus tiers → Crew Paid features, after vessel approval
- * Assignment alone does not unlock Plus features. When the assignment ends
+ * While a crew account is on an active assignment, they inherit the same crew
+ * app as Crew Paid once the vessel has approved coverage:
+ *   Vessel Standard / Plus (and legacy sale tiers) → Crew Paid features
+ * Assignment alone does not unlock paid features. When the assignment ends
  * they fall back to their own tier (crew_limited base, or a resumed personal
- * subscription).
+ * subscription). Uncovered crew stay limited.
  *
  * Client-safe module — no service-role Supabase imports.
  * Server resolvers live in `crew-vessel-feature-boost.server.ts`.
@@ -23,6 +22,7 @@ import {
   type CrewVesselCoverageContext,
 } from '@/supabase/database/subscription-helpers';
 import { CREW_LIMITED_ALLOWED_HREFS } from '@/lib/vessel-linked-features';
+import { coverageApprovalCoversStay } from '@/lib/vessel-stay-approval';
 
 /**
  * Feature ceiling granted to vessel-managed crew from the vessel manager's plan.
@@ -65,14 +65,17 @@ export function vesselTierToCrewFeatureBoost(
   managerTier: string | null | undefined,
 ): CrewVesselFeatureBoost | null {
   const tier = canonicalizeVesselTier(managerTier);
-  // Standard coverage is the limited app. Plus grants full Crew Paid features.
-  if (tier === 'vessel_plus') return 'premium';
-  if (tier === 'vessel_standard') return null;
-  // Legacy tiers: keep prior behaviour for grandfathered / unmigrated managers
-  // until assignments end (Plus-mapped legacy still grants Premium).
-  if (tier === 'vessel_pro' || tier === 'vessel_fleet') return 'premium';
-  if (tier === 'vessel_basic') return 'premium';
-  if (tier === 'vessel_lite') return null;
+  // Any active vessel sale plan grants the same crew app after approval.
+  if (
+    tier === 'vessel_plus' ||
+    tier === 'vessel_standard' ||
+    tier === 'vessel_pro' ||
+    tier === 'vessel_fleet' ||
+    tier === 'vessel_basic' ||
+    tier === 'vessel_lite'
+  ) {
+    return 'premium';
+  }
   return null;
 }
 
@@ -158,7 +161,7 @@ export async function fetchCrewVesselFeatureBoost(
 ): Promise<CrewVesselFeatureBoostState> {
   const { data: assignments, error } = await supabase
     .from('vessel_assignments')
-    .select('vessel_id, grandfather_crew_boost, plus_premium_included, seat_billing_approved')
+    .select('vessel_id, grandfather_crew_boost, plus_premium_included, seat_billing_approved, created_at')
     .eq('user_id', userId)
     .is('end_date', null);
 
@@ -175,7 +178,7 @@ export async function fetchCrewVesselFeatureBoost(
   const [{ data: coverageRows }, { data: crewRow }] = await Promise.all([
     supabase
       .from('vessel_plan_coverage_requests')
-      .select('vessel_id, status')
+      .select('vessel_id, status, reviewed_at, updated_at, created_at')
       .eq('crew_user_id', userId)
       .eq('status', 'approved'),
     supabase
@@ -184,8 +187,8 @@ export async function fetchCrewVesselFeatureBoost(
       .eq('id', userId)
       .maybeSingle(),
   ]);
-  const approvedCoverage = new Set(
-    (coverageRows || []).map((row) => row.vessel_id as string),
+  const coverageByVessel = new Map(
+    (coverageRows || []).map((row) => [row.vessel_id as string, row]),
   );
   const pausedVesselId =
     (crewRow?.personal_plan_paused_for_vessel_id as string | null) ?? null;
@@ -208,13 +211,20 @@ export async function fetchCrewVesselFeatureBoost(
       bestManagerTier = manager?.subscription_tier ?? null;
     }
 
+    const coverage = coverageByVessel.get(vesselId);
     const plusApproved = assignmentGrantsPlusCrewFeatures({
       managerTier: manager?.subscription_tier,
       managerActive: !!manager && hasActiveSubscription(manager),
       grandfatherCrewBoost: Boolean(assignment.grandfather_crew_boost),
       plusPremiumIncluded: Boolean(assignment.plus_premium_included),
       seatBillingApproved: Boolean(assignment.seat_billing_approved),
-      coverageApproved: approvedCoverage.has(vesselId),
+      coverageApproved: coverageApprovalCoversStay({
+        status: coverage?.status,
+        reviewedAt: coverage?.reviewed_at,
+        updatedAt: coverage?.updated_at,
+        createdAt: coverage?.created_at,
+        stayCreatedAt: assignment.created_at,
+      }),
       pausedForVessel: pausedVesselId === vesselId,
     });
     const managerBoost = managerGrantsCrewFeatureBoost(manager);
@@ -267,7 +277,7 @@ export function getEffectiveCrewFeatureTier(
     isPersonalPlanPausedForVessel(userProfile) ||
     (isCrewFreeAccount(userProfile) && hasVesselCrewCoverage(vesselContext));
 
-  // Plus coverage grants the full app even when the crew member keeps their own plan.
+  // Vessel coverage grants the full app even when the crew member keeps their own plan.
   if (vesselBoost === 'professional' || vesselBoost === 'premium') {
     return 'premium';
   }
@@ -311,7 +321,8 @@ export function isCrewDashboardHrefAllowed(
 
 /** Human-readable label for subscription UI. */
 export function crewVesselBoostLabel(boost: CrewVesselFeatureBoost | null): string | null {
-  if (boost === 'professional' || boost === 'premium') return 'SeaJourney Plus coverage';
-  if (boost === 'standard') return 'SeaJourney Standard coverage';
+  if (boost === 'professional' || boost === 'premium' || boost === 'standard') {
+    return 'Covered by vessel plan';
+  }
   return null;
 }

@@ -171,10 +171,11 @@ export default function DashboardPrivacyPage() {
         </CardHeader>
         <CardContent className="space-y-3 text-sm text-muted-foreground">
           <p>
-            You can always see your own records. A vessel manager can view crew
-            sea time only after you approve an access request. A captain or
-            officer sees the document you send them to sign. Linked team
-            accounts only see what that vessel has granted.
+            You can always see your own records. After a vessel approves you
+            onto that vessel, the vessel manager can view the sea time and
+            documents for that stay. A captain or officer sees the document you
+            send them to sign. Linked team accounts only see what that vessel
+            has granted.
           </p>
           <p>
             SeaJourney staff may access an account to fix a support issue or

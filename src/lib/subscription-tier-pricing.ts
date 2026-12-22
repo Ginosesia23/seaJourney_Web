@@ -13,8 +13,8 @@ export const FALLBACK_TIER_PRICING_GBP: Record<string, number> = {
   pro: 14.99,
   professional: 14.99,
   // Current sale tiers
-  vessel_standard: 39.99,
-  vessel_plus: 89.99,
+  vessel_standard: 29.99,
+  vessel_plus: 79.99,
   // Legacy fallbacks for historical MRR / display only
   vessel_lite: 49.99,
   vessel_basic: 79.99,
@@ -26,6 +26,7 @@ export type StripePriceLike = {
   unit_amount?: number | null;
   nickname?: string | null;
   metadata?: Record<string, string> | null;
+  created?: number | null;
   recurring?: {
     interval?: string | null;
     interval_count?: number | null;
@@ -235,9 +236,13 @@ export function findMatchingStripePrice<T extends StripePriceLike & { id?: strin
   const preferred = matches.filter(
     (p) => (p.recurring?.interval || 'month') === preferredInterval,
   );
-  if (preferred.length > 0) return preferred[0];
-  const monthly = matches.find((p) => (p.recurring?.interval || 'month') === 'month');
-  return monthly ?? matches[0];
+  const newestFirst = (list: readonly T[]) =>
+    [...list].sort((a, b) => (b.created ?? 0) - (a.created ?? 0));
+  if (preferred.length > 0) return newestFirst(preferred)[0];
+  const monthly = newestFirst(
+    matches.filter((p) => (p.recurring?.interval || 'month') === 'month'),
+  )[0];
+  return monthly ?? newestFirst(matches)[0];
 }
 
 function seatTierForSaleTier(tier: string | null | undefined): string | null {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { listVesselSeatAssignments } from '@/lib/vessel-seats';
+import { syncApprovedCrewVesselAccess } from '@/lib/vessel-crew-access.server';
 import { saleTierForVesselPricing, VESSEL_PLAN_PRICING } from '@/lib/vessel-plans';
 
 async function authUser(req: NextRequest) {
@@ -57,6 +58,11 @@ export async function GET(req: NextRequest) {
       .maybeSingle();
 
     const seats = await listVesselSeatAssignments(vesselId);
+    try {
+      await syncApprovedCrewVesselAccess(vesselId);
+    } catch (syncError) {
+      console.error('[vessel-seats] data access sync failed', syncError);
+    }
     const saleTier = saleTierForVesselPricing(manager?.subscription_tier);
     return NextResponse.json({
       seats: seats.map((seat) => ({

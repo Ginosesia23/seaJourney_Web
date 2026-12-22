@@ -5,6 +5,7 @@ import { createVesselAssignment } from '@/supabase/database/queries';
 import { canGrantPremiumInclusionOnVessel } from '@/lib/vessel-crew-inclusion';
 import { approveVesselPlanCoverageForInvite } from '@/lib/vessel-plan-coverage';
 import { reconcileCrewPersonalPlanForUser } from '@/lib/crew-personal-plan-on-vessel';
+import { ensureApprovedCrewVesselAccess } from '@/lib/vessel-crew-access.server';
 import { syncVesselSeatQuantityForManager } from '@/lib/vessel-seats';
 import { Resend } from 'resend';
 import { sendWelcomeEmail } from '@/lib/welcome-email';
@@ -236,6 +237,11 @@ export async function POST(req: NextRequest) {
         await reconcileCrewPersonalPlanForUser(userId);
       } catch (coverageError) {
         console.error('[INVITE CREW] Plan coverage auto-approve failed:', coverageError);
+      }
+      try {
+        await ensureApprovedCrewVesselAccess(userId, vesselId);
+      } catch (accessError) {
+        console.error('[INVITE CREW] Vessel data access grant failed:', accessError);
       }
       if (vesselUserId) {
         void syncVesselSeatQuantityForManager({

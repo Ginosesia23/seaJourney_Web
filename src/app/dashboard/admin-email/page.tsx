@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 
+import { AdminPlanChangeEmail } from '@/components/admin/admin-plan-change-email';
 import { useAdminGate } from '@/components/admin/ais-monitor/hooks';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -946,6 +947,8 @@ export default function AdminEmailPage() {
           </div>
         </div>
       </div>
+
+      <AdminPlanChangeEmail />
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(340px,420px)]">
         <div className="min-w-0 space-y-5">

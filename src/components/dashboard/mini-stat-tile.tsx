@@ -81,14 +81,14 @@ export function MiniStatTile({
           background tint is very subtle in dark mode. */}
       <span className={cn('absolute left-0 top-0 h-full w-1', t.accent)} aria-hidden />
       <div className="pl-1">
-        <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground leading-tight">
+        <div className="text-sm text-muted-foreground leading-tight">
           {label}
         </div>
-        <div className={cn('mt-0.5 text-lg font-semibold tabular-nums leading-tight', t.value)}>
+        <div className={cn('mt-0.5 text-xl font-medium tabular-nums leading-tight', t.value)}>
           {value}
         </div>
         {hint && (
-          <div className="text-[10px] text-muted-foreground mt-0.5 leading-tight">
+          <div className="text-sm text-muted-foreground mt-0.5 leading-tight">
             {hint}
           </div>
         )}

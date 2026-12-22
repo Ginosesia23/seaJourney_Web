@@ -339,6 +339,7 @@ export interface VesselAssignment {
     position?: string | null;         // User's position (job title) on this vessel, e.g. Deckhand, Chief Officer
     assignmentRole?: AssignmentRole | string | null;  // Permission level on this vessel: crew, officer, captain, admin
     onboard?: boolean;                 // Whether the crew member is currently onboard
+    seatBillingApproved?: boolean;     // Vessel approved this stay onto a paid seat
     createdAt?: string;                // ISO timestamp
     updatedAt?: string;                // ISO timestamp
 }

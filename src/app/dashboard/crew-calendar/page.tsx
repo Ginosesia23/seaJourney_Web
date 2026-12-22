@@ -575,7 +575,7 @@ export default function CrewCalendarPage() {
       } = await supabase.auth.getSession();
       const token = session?.access_token;
 
-      const [vesselRes, assignmentsRes, logsRes, passages] = await Promise.all([
+      const [vesselRes, assignmentsRes, logsRes, seatsRes, passages] = await Promise.all([
         supabase
           .from('vessels')
           .select('id, name, vessel_manager_id')
@@ -583,7 +583,7 @@ export default function CrewCalendarPage() {
           .maybeSingle(),
         supabase
           .from('vessel_assignments')
-          .select('user_id, position, onboard, start_date, end_date')
+          .select('user_id, position, onboard, start_date, end_date, seat_billing_approved')
           .eq('vessel_id', activeVesselId)
           .is('end_date', null)
           .order('start_date', { ascending: false }),
@@ -592,6 +592,12 @@ export default function CrewCalendarPage() {
           headers: token ? { Authorization: `Bearer ${token}` } : undefined,
           cache: 'no-store',
         }),
+        token
+          ? fetch(`/api/vessel-seats?vesselId=${encodeURIComponent(activeVesselId)}`, {
+              headers: { Authorization: `Bearer ${token}` },
+              cache: 'no-store',
+            })
+          : Promise.resolve(null),
         getPassageLogsByVessel(supabase, activeVesselId).catch((err) => {
           console.warn('[crew-calendar] passages load failed', err);
           return [] as PassageLog[];
@@ -599,6 +605,7 @@ export default function CrewCalendarPage() {
       ]);
 
       if (vesselRes.error) throw vesselRes.error;
+      if (assignmentsRes.error) throw assignmentsRes.error;
       const vesselRow = vesselRes.data as {
         name?: string;
         vessel_manager_id?: string;
@@ -607,8 +614,27 @@ export default function CrewCalendarPage() {
       setVesselManagerId(vesselRow?.vessel_manager_id ?? user?.id ?? null);
 
       const assignments = assignmentsRes.data || [];
+      const approvedUserIds = new Set<string>();
+      if (seatsRes?.ok) {
+        const seatBody = (await seatsRes.json().catch(() => ({}))) as {
+          seats?: Array<{ userId?: string; billable?: boolean }>;
+        };
+        for (const seat of seatBody.seats || []) {
+          if (seat.billable && seat.userId) approvedUserIds.add(seat.userId);
+        }
+      } else {
+        for (const assignment of assignments as Array<{
+          user_id: string;
+          seat_billing_approved?: boolean | null;
+        }>) {
+          if (assignment.seat_billing_approved) approvedUserIds.add(assignment.user_id);
+        }
+      }
+      const approvedAssignments = assignments.filter((a: { user_id: string }) =>
+        approvedUserIds.has(a.user_id),
+      );
       const userIds = [
-        ...new Set(assignments.map((a: { user_id: string }) => a.user_id)),
+        ...new Set(approvedAssignments.map((a: { user_id: string }) => a.user_id)),
       ];
 
       let profiles: Array<{
@@ -628,7 +654,7 @@ export default function CrewCalendarPage() {
       }
       const profileMap = new Map(profiles.map((p) => [p.id, p]));
 
-      const nextRows: CrewYearRow[] = assignments
+      const nextRows: CrewYearRow[] = approvedAssignments
         .filter((a: { user_id: string }) => {
           const p = profileMap.get(a.user_id);
           return p && (p.role || '').toLowerCase() !== 'vessel';
@@ -669,8 +695,13 @@ export default function CrewCalendarPage() {
         })
         .filter(Boolean) as CrewCalendarLog[];
 
+      const managerId = vesselRow?.vessel_manager_id ?? user?.id ?? null;
       setCrewRows(nextRows);
-      setAllLogs(normalized);
+      setAllLogs(
+        normalized.filter(
+          (log) => log.userId === managerId || approvedUserIds.has(log.userId),
+        ),
+      );
       setVesselPassages(passages || []);
     } catch (err) {
       console.error('[crew-calendar]', err);
@@ -702,7 +733,7 @@ export default function CrewCalendarPage() {
     return logsByUser.get(vesselManagerId) ?? new Map<string, DailyStatus>();
   }, [logsByUser, vesselManagerId]);
 
-  /** Always vessel row on top, then every active crew member. */
+  /** Always vessel row on top, then every approved crew member. */
   const displayRows = useMemo((): CrewYearRow[] => {
     const vesselRow: CrewYearRow | null = vesselManagerId
       ? {
@@ -1047,7 +1078,7 @@ export default function CrewCalendarPage() {
         description={
           logSource === 'vessel'
             ? 'Vessel log on top; crew rows use vessel states, with each member’s leave periods kept from their personal logs.'
-            : 'Vessel log on top for comparison, with each crew member’s own personal states below.'
+            : 'Approved crew only. Vessel log on top for comparison, with each approved member’s personal states below.'
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -1133,7 +1164,7 @@ export default function CrewCalendarPage() {
         <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
             <Users className="h-3.5 w-3.5" />
-            {crewRows.length} crew
+            {crewRows.length} approved crew
           </span>
           <span>·</span>
           <span className="inline-flex items-center gap-1.5">
@@ -1211,8 +1242,8 @@ export default function CrewCalendarPage() {
 
       <p className="text-xs text-muted-foreground">
         Click a start date, then an end date. Select on a crew row for that person only; select
-        on the vessel row (or day headers) for all crew. Amber top bars mark days where the
-        personal log disagrees with the vessel log.
+        on the vessel row (or day headers) for all approved crew. Amber top bars mark days where the
+        personal log disagrees with the vessel log. Crew waiting for approval stay off this calendar.
       </p>
 
       {loading && displayRows.length === 0 ? (
@@ -1246,7 +1277,7 @@ export default function CrewCalendarPage() {
                 <span className="font-semibold">{rangeScope.name}</span> only
               </>
             ) : (
-              <> · all crew</>
+              <> · all approved crew</>
             )}
             {' — '}click an end date
           </p>
@@ -1270,7 +1301,7 @@ export default function CrewCalendarPage() {
               <h2 className="text-sm font-semibold text-foreground">
                 {rangeScope.mode === 'crew'
                   ? `Sea time · ${rangeScope.name}`
-                  : 'Sea time in range · all crew'}
+                  : 'Sea time in range · all approved crew'}
               </h2>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {fmtRangeDay(normalizedRange.from)} → {fmtRangeDay(normalizedRange.to)}

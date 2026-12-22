@@ -4,9 +4,11 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import {
   fetchPostHogAnalytics,
   getPostHogConfigError,
+  parsePostHogTestingFilter,
   type MatchedSeaJourneyUser,
   type PostHogAnalytics,
   type PostHogRange,
+  type PostHogTestingFilter,
 } from '@/lib/posthog';
 
 async function getAuthedUserId(req: NextRequest): Promise<string | null> {
@@ -80,7 +82,58 @@ function toMatched(row: {
   };
 }
 
-async function attachMatchedUsers(data: PostHogAnalytics): Promise<PostHogAnalytics> {
+async function loadTestingAccounts(): Promise<{
+  userIds: string[];
+  emails: string[];
+  idSet: Set<string>;
+  emailSet: Set<string>;
+}> {
+  const { data, error } = await supabaseAdmin
+    .from('users')
+    .select('id, email')
+    .eq('is_testing', true);
+  if (error) {
+    console.error('[admin/posthog] failed to load testing accounts', error);
+    return { userIds: [], emails: [], idSet: new Set(), emailSet: new Set() };
+  }
+  const userIds: string[] = [];
+  const emails: string[] = [];
+  const idSet = new Set<string>();
+  const emailSet = new Set<string>();
+  for (const row of data || []) {
+    if (row.id) {
+      userIds.push(row.id);
+      idSet.add(row.id);
+    }
+    const email = typeof row.email === 'string' ? row.email.trim().toLowerCase() : '';
+    if (email.includes('@')) {
+      emails.push(email);
+      emailSet.add(email);
+    }
+  }
+  return { userIds, emails, idSet, emailSet };
+}
+
+function isTestingMatch(
+  distinctId: string,
+  email: string,
+  seaJourneyUserId: string | undefined,
+  testingIds: Set<string>,
+  testingEmails: Set<string>,
+): boolean {
+  if (seaJourneyUserId && testingIds.has(seaJourneyUserId)) return true;
+  if (distinctId && testingIds.has(distinctId)) return true;
+  const key = email.trim().toLowerCase();
+  if (key && testingEmails.has(key)) return true;
+  return false;
+}
+
+async function attachMatchedUsers(
+  data: PostHogAnalytics,
+  testingFilter: PostHogTestingFilter,
+  testingIds: Set<string>,
+  testingEmails: Set<string>,
+): Promise<PostHogAnalytics> {
   const ids = new Set<string>();
   const emails = new Set<string>();
 
@@ -109,21 +162,27 @@ async function attachMatchedUsers(data: PostHogAnalytics): Promise<PostHogAnalyt
     idList.length
       ? supabaseAdmin
           .from('users')
-          .select('id, email, username, first_name, last_name, role')
+          .select('id, email, username, first_name, last_name, role, is_testing')
           .in('id', idList)
       : Promise.resolve({ data: [] as never[] }),
     emailList.length
       ? supabaseAdmin
           .from('users')
-          .select('id, email, username, first_name, last_name, role')
+          .select('id, email, username, first_name, last_name, role, is_testing')
           .in('email', emailList)
       : Promise.resolve({ data: [] as never[] }),
   ]);
+
+  const testingMatchedIds = new Set<string>(testingIds);
 
   for (const row of [...(byIdRes.data || []), ...(byEmailRes.data || [])]) {
     const matched = toMatched(row);
     byId.set(matched.id, matched);
     if (matched.email) byEmail.set(matched.email.toLowerCase(), matched);
+    if ((row as { is_testing?: boolean }).is_testing === true) {
+      testingMatchedIds.add(matched.id);
+      if (matched.email) testingEmails.add(matched.email.toLowerCase());
+    }
   }
 
   const resolve = (distinctId: string, email: string): MatchedSeaJourneyUser | null => {
@@ -133,30 +192,56 @@ async function attachMatchedUsers(data: PostHogAnalytics): Promise<PostHogAnalyt
     return null;
   };
 
+  const keepRow = (
+    distinctId: string,
+    email: string,
+    seaJourneyUserId?: string,
+    matched?: MatchedSeaJourneyUser | null,
+  ) => {
+    const testing =
+      (matched ? testingMatchedIds.has(matched.id) : false) ||
+      isTestingMatch(distinctId, email, seaJourneyUserId, testingMatchedIds, testingEmails);
+    if (testingFilter === 'hide') return !testing;
+    if (testingFilter === 'only') return testing;
+    return true;
+  };
+
   return {
     ...data,
-    recentEvents: data.recentEvents.map((row) => ({
-      ...row,
-      matchedUser: resolve(row.distinctId, row.email),
-    })),
-    productRecent: (data.productRecent ?? []).map((row) => ({
-      ...row,
-      matchedUser: resolve(row.distinctId, row.email),
-    })),
-    people: data.people.map((row) => ({
-      ...row,
-      matchedUser:
-        (row.seaJourneyUserId ? byId.get(row.seaJourneyUserId) : undefined) ??
-        resolve(row.distinctId, row.email),
-    })),
-    exceptions: data.exceptions.map((row) => ({
-      ...row,
-      matchedUser: resolve(row.distinctId, row.email),
-    })),
-    locatedPeople: data.locatedPeople.map((row) => ({
-      ...row,
-      matchedUser: resolve(row.distinctId, row.email),
-    })),
+    recentEvents: data.recentEvents
+      .map((row) => ({
+        ...row,
+        matchedUser: resolve(row.distinctId, row.email),
+      }))
+      .filter((row) => keepRow(row.distinctId, row.email, undefined, row.matchedUser)),
+    productRecent: (data.productRecent ?? [])
+      .map((row) => ({
+        ...row,
+        matchedUser: resolve(row.distinctId, row.email),
+      }))
+      .filter((row) => keepRow(row.distinctId, row.email, undefined, row.matchedUser)),
+    people: data.people
+      .map((row) => ({
+        ...row,
+        matchedUser:
+          (row.seaJourneyUserId ? byId.get(row.seaJourneyUserId) : undefined) ??
+          resolve(row.distinctId, row.email),
+      }))
+      .filter((row) =>
+        keepRow(row.distinctId, row.email, row.seaJourneyUserId, row.matchedUser),
+      ),
+    exceptions: data.exceptions
+      .map((row) => ({
+        ...row,
+        matchedUser: resolve(row.distinctId, row.email),
+      }))
+      .filter((row) => keepRow(row.distinctId, row.email, undefined, row.matchedUser)),
+    locatedPeople: data.locatedPeople
+      .map((row) => ({
+        ...row,
+        matchedUser: resolve(row.distinctId, row.email),
+      }))
+      .filter((row) => keepRow(row.distinctId, row.email, undefined, row.matchedUser)),
   };
 }
 
@@ -174,8 +259,23 @@ export async function GET(req: NextRequest) {
     }
 
     const range = parseRange(req.nextUrl.searchParams.get('range'));
-    const raw = await fetchPostHogAnalytics(range);
-    const data = await attachMatchedUsers(raw);
+    const testingFilter = parsePostHogTestingFilter(
+      req.nextUrl.searchParams.get('testing'),
+    );
+    const testingAccounts = await loadTestingAccounts();
+    const raw = await fetchPostHogAnalytics(range, {
+      testingFilter,
+      testingAccounts: {
+        userIds: testingAccounts.userIds,
+        emails: testingAccounts.emails,
+      },
+    });
+    const data = await attachMatchedUsers(
+      raw,
+      testingFilter,
+      testingAccounts.idSet,
+      testingAccounts.emailSet,
+    );
     return NextResponse.json({ configured: true, data });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to load PostHog analytics';
@@ -183,4 +283,3 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ configured: true, error: message }, { status: 502 });
   }
 }
-

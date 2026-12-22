@@ -2,12 +2,16 @@
 'use client';
 
 import { CrewSeatNotice } from '@/components/dashboard/crew-seat-notice';
-import { VesselCrewSeatPanel } from '@/components/dashboard/vessel-crew-seat-panel';
+import { ActiveCrewList } from '@/components/dashboard/active-crew-list';
+import {
+    vesselCanOpenCrewProfile,
+    vesselHasCrewDataAccess as vesselStayHasCrewDataAccess,
+} from '@/lib/crew-join-approval';
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useUser, useSupabase } from '@/supabase';
 import { useDoc } from '@/supabase/database';
-import { MoreHorizontal, Loader2, Search, Users, User as UserIcon, Ship, ChevronDown, ChevronUp, Clock, Calendar, UserCheck, UserPlus, GripVertical, Bug, CalendarDays, X, FileText, Download, CalendarIcon, CheckCircle2, Plus, ExternalLink, ChevronRight, Trash2, AlertCircle, AlertTriangle, ArrowUpCircle, Send, Eye, Pencil, Navigation, FileCheck, Copy, ShieldCheck, Award } from 'lucide-react';
+import { MoreHorizontal, Loader2, Search, Users, User as UserIcon, Ship, ChevronDown, ChevronUp, Clock, Calendar, UserCheck, UserPlus, GripVertical, Bug, CalendarDays, X, FileText, Download, CalendarIcon, CheckCircle2, Plus, ExternalLink, ChevronRight, ChevronLeft, Trash2, AlertCircle, AlertTriangle, ArrowUpCircle, Send, Eye, Pencil, Navigation, FileCheck, Copy, ShieldCheck, Award } from 'lucide-react';
 import { format, parse, eachDayOfInterval, format as formatDate, addDays, isWithinInterval, differenceInDays, startOfDay } from 'date-fns';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -680,6 +684,7 @@ function SortableRow({
                                     )}
                                 {isVesselManager &&
                                     hasPaidTier &&
+                                    !isAssignmentActive(assignment) &&
                                     accessStatus !== 'approved' &&
                                     accessStatus !== 'pending' && (
                                         <DropdownMenuItem
@@ -759,10 +764,15 @@ export default function CrewPage() {
     const [crewMembers, setCrewMembers] = useState<CrewMemberWithAssignment[]>(
         () => bootSnapshot?.members ?? [],
     );
+    const crewMembersRef = React.useRef(crewMembers);
+    crewMembersRef.current = crewMembers;
     const [orderedCrewMembers, setOrderedCrewMembers] = useState<CrewMemberWithAssignment[]>(
         () => bootSnapshot?.members ?? [],
     );
     const [crewRefreshTrigger, setCrewRefreshTrigger] = useState(0);
+    const [joinApprovedIds, setJoinApprovedIds] = useState<Set<string>>(new Set());
+    const [seatsKnown, setSeatsKnown] = useState(false);
+    const [approvingSeatId, setApprovingSeatId] = useState<string | null>(null);
     const [isLoadingAssignments, setIsLoadingAssignments] = useState(
         () => !(bootSnapshot?.members && bootSnapshot.members.length > 0),
     );
@@ -923,6 +933,21 @@ export default function CrewPage() {
             subscriptionStatus: subscriptionStatus,
         } as UserProfile;
     }, [currentUserProfileRaw]);
+
+    const vesselHasCrewDataAccess = useCallback(
+        (member: CrewMemberWithAssignment | null | undefined) => {
+            if (!member) return false;
+            if (currentUserProfile?.role === 'vessel') {
+                return vesselStayHasCrewDataAccess({
+                    assignmentActive: isAssignmentActive(member.assignment),
+                    joinApproved: seatsKnown && joinApprovedIds.has(member.profile.id),
+                    accessRequestApproved: member.accessRequest?.status === 'approved',
+                });
+            }
+            return member.accessRequest?.status === 'approved';
+        },
+        [currentUserProfile?.role, joinApprovedIds, seatsKnown],
+    );
 
     // Use admin-fetched vessels if admin, otherwise use collection
     const allVessels = currentUserProfile?.role === 'admin' ? allVesselsForAdmin : allVesselsFromCollection;
@@ -1388,6 +1413,7 @@ export default function CrewPage() {
                             endDate: mostRecentAssignment.end_date || null,
                             position: mostRecentAssignment.position || null,
                             onboard: mostRecentAssignment.onboard || false,
+                            seatBillingApproved: mostRecentAssignment.seat_billing_approved === true,
                         } : {
                             // Fallback (shouldn't happen, but handle gracefully)
                             id: `fallback-${profile.id}`,
@@ -1889,38 +1915,24 @@ export default function CrewPage() {
                 });
 
                 setCrewMembers(prev => {
+                    let changed = false;
                     const updated = prev.map(member => {
-                        const existingRequest = requestMap.get(member.profile.id);
-                        // Always update to reflect current status
-                        const updatedMember = {
+                        const existingRequest = requestMap.get(member.profile.id) || null;
+                        const previous = member.accessRequest;
+                        const sameRequest =
+                            (!previous && !existingRequest) ||
+                            (!!previous &&
+                                !!existingRequest &&
+                                previous.id === existingRequest.id &&
+                                previous.status === existingRequest.status);
+                        if (sameRequest) return member;
+                        changed = true;
+                        return {
                             ...member,
-                            accessRequest: existingRequest || null,
+                            accessRequest: existingRequest,
                         };
-                        
-                        // Debug logging
-                        if (existingRequest) {
-                            console.log(`[CREW PAGE] Updated access request for ${member.profile.id}:`, {
-                                status: existingRequest.status,
-                                id: existingRequest.id,
-                                crewUserId: existingRequest.crewUserId,
-                                vesselUserId: existingRequest.vesselUserId,
-                                previousStatus: member.accessRequest?.status,
-                            });
-                        } else if (member.accessRequest) {
-                            console.log(`[CREW PAGE] Removed access request for ${member.profile.id} (no longer exists)`);
-                        }
-                        
-                        return updatedMember;
                     });
-                    
-                    console.log('[CREW PAGE] Updated crew members with access requests:', updated.map(m => ({
-                        id: m.profile.id,
-                        name: `${m.profile.firstName} ${m.profile.lastName}`,
-                        hasAccessRequest: !!m.accessRequest,
-                        status: m.accessRequest?.status,
-                    })));
-                    
-                    return updated;
+                    return changed ? updated : prev;
                 });
             } catch (error) {
                 console.error('[CREW PAGE] Exception fetching access requests:', error);
@@ -2010,7 +2022,7 @@ export default function CrewPage() {
             )
             .subscribe();
         return () => { supabase.removeChannel(channel); };
-    }, [supabase, currentUserProfile?.role, currentUserProfile?.activeVesselId]);
+    }, [supabase, currentUserProfile?.role, currentUserProfile?.activeVesselId, seatsKnown]);
 
     // Function to request sea time access
     const handleRequestAccess = async (crewUserId: string) => {
@@ -2287,7 +2299,7 @@ export default function CrewPage() {
     // Load vessel-based breakdown into local state only (for toggle when crew has access). Not cached on member so refresh works.
     const loadVesselBreakdownForView = async (member: CrewMemberWithAssignment) => {
         if (!currentUserProfile?.activeVesselId || !user?.id || currentUserProfile?.role !== 'vessel') return;
-        if (member.accessRequest?.status !== 'approved') return;
+        if (!vesselHasCrewDataAccess(member)) return;
         const vesselId = currentUserProfile.activeVesselId;
         const startStr = member.assignment.startDate;
         if (!startStr) return;
@@ -2676,9 +2688,137 @@ export default function CrewPage() {
         
         return {
             ...member,
-            hasApprovedAccess: member.accessRequest?.status === 'approved' || false,
+            hasApprovedAccess: vesselHasCrewDataAccess(member),
         };
     }, [selectedCrewMemberId, selectedAssignmentId, crewMembers]);
+
+    const canOpenCrewProfile = useCallback(
+        (member: CrewMemberWithAssignment | null | undefined) => {
+            if (!member) return false;
+            if (currentUserProfile?.role !== 'vessel') return true;
+            return vesselCanOpenCrewProfile({
+                assignmentActive: isAssignmentActive(member.assignment),
+                joinApproved: seatsKnown && joinApprovedIds.has(member.profile.id),
+            });
+        },
+        [currentUserProfile?.role, joinApprovedIds, seatsKnown],
+    );
+
+    useEffect(() => {
+        if (currentUserProfile?.role !== 'vessel' || !currentUserProfile.activeVesselId) {
+            setSeatsKnown(true);
+            return;
+        }
+        if (isLoadingAssignments) return;
+        let cancelled = false;
+        void (async () => {
+            try {
+                const { data } = await supabase.auth.getSession();
+                const token = data.session?.access_token;
+                if (!token) {
+                    if (!cancelled) setSeatsKnown(true);
+                    return;
+                }
+                const res = await fetch(
+                    `/api/vessel-seats?vesselId=${encodeURIComponent(currentUserProfile.activeVesselId!)}`,
+                    { headers: { Authorization: `Bearer ${token}` } },
+                );
+                const body = await res.json().catch(() => ({}));
+                if (cancelled) return;
+                const approved = new Set<string>();
+                if (res.ok && Array.isArray(body.seats)) {
+                    for (const seat of body.seats) {
+                        if (seat?.billable && seat?.userId) approved.add(seat.userId);
+                    }
+                } else {
+                    for (const member of crewMembersRef.current) {
+                        if (
+                            isAssignmentActive(member.assignment) &&
+                            member.assignment.seatBillingApproved
+                        ) {
+                            approved.add(member.profile.id);
+                        }
+                    }
+                }
+                setJoinApprovedIds((prev) => {
+                    if (prev.size === approved.size && [...approved].every((id) => prev.has(id))) {
+                        return prev;
+                    }
+                    return approved;
+                });
+                setSeatsKnown(true);
+            } catch {
+                if (!cancelled) {
+                    const approved = new Set<string>();
+                    for (const member of crewMembersRef.current) {
+                        if (
+                            isAssignmentActive(member.assignment) &&
+                            member.assignment.seatBillingApproved
+                        ) {
+                            approved.add(member.profile.id);
+                        }
+                    }
+                    setJoinApprovedIds((prev) => {
+                        if (prev.size === approved.size && [...approved].every((id) => prev.has(id))) {
+                            return prev;
+                        }
+                        return approved;
+                    });
+                    setSeatsKnown(true);
+                }
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        crewMembers.length,
+        crewRefreshTrigger,
+        currentUserProfile?.activeVesselId,
+        currentUserProfile?.role,
+        isLoadingAssignments,
+        supabase,
+    ]);
+
+    const handleApproveCrewJoin = useCallback(
+        async (crewUserId: string) => {
+            if (!currentUserProfile?.activeVesselId) return;
+            setApprovingSeatId(crewUserId);
+            try {
+                const { data } = await supabase.auth.getSession();
+                const token = data.session?.access_token;
+                if (!token) throw new Error('Sign in again to approve this crew member.');
+                const res = await fetch('/api/vessel-seats/approve', {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${token}`,
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        vesselId: currentUserProfile.activeVesselId,
+                        crewUserId,
+                    }),
+                });
+                const body = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(body.error || 'Could not approve this crew member.');
+                setJoinApprovedIds((prev) => new Set(prev).add(crewUserId));
+                setCrewRefreshTrigger((value) => value + 1);
+                toast({
+                    title: 'Crew member approved',
+                    description: 'You can now open their profile and see this vessel’s sea time and documents.',
+                });
+            } catch (error) {
+                toast({
+                    title: 'Could not approve',
+                    description: error instanceof Error ? error.message : 'Please try again.',
+                    variant: 'destructive',
+                });
+            } finally {
+                setApprovingSeatId(null);
+            }
+        },
+        [currentUserProfile?.activeVesselId, supabase],
+    );
 
     // Effective member for viewing: same as selectedMemberData but assignment may be a chosen period (current, previous, or merged "all")
     const effectiveMember = useMemo(() => {
@@ -2717,7 +2857,7 @@ export default function CrewPage() {
 
     // When a crew member is selected without approved access, load breakdown from vessel data (vessel logs + vessel-added leave periods)
     useEffect(() => {
-        if (!effectiveMember || currentUserProfile?.role !== 'vessel' || effectiveMember.accessRequest?.status === 'approved') return;
+        if (!effectiveMember || currentUserProfile?.role !== 'vessel' || vesselHasCrewDataAccess(effectiveMember)) return;
         if (!currentUserProfile?.activeVesselId || !supabase) return;
         loadVesselBasedSeaTimeData(effectiveMember);
     }, [effectiveMember?.profile.id, effectiveMember?.assignment?.startDate, effectiveMember?.assignment?.endDate, effectiveMember?.leavePeriods?.length, currentUserProfile?.role, currentUserProfile?.activeVesselId]);
@@ -2725,16 +2865,16 @@ export default function CrewPage() {
     // When a crew member with approved access is selected, ensure we load crew sea time + leave from logs
     useEffect(() => {
         if (!effectiveMember || currentUserProfile?.role !== 'vessel' || !user?.id || !currentUserProfile?.activeVesselId) return;
-        if (effectiveMember.accessRequest?.status !== 'approved') return;
+        if (!vesselHasCrewDataAccess(effectiveMember)) return;
         const needsCrewData = !effectiveMember.seaTimeData || effectiveMember.seaTimeDataFromVessel;
         if (!needsCrewData || loadingSeaTime.has(effectiveMember.profile.id)) return;
 
         loadSeaTimeData(effectiveMember);
-    }, [effectiveMember?.profile.id, effectiveMember?.accessRequest?.status, effectiveMember?.seaTimeData, effectiveMember?.seaTimeDataFromVessel, effectiveMember?.assignment?.startDate, effectiveMember?.assignment?.endDate, currentUserProfile?.role, currentUserProfile?.activeVesselId, user?.id]);
+    }, [effectiveMember?.profile.id, effectiveMember?.accessRequest?.status, effectiveMember?.seaTimeData, effectiveMember?.seaTimeDataFromVessel, effectiveMember?.assignment?.startDate, effectiveMember?.assignment?.endDate, currentUserProfile?.role, currentUserProfile?.activeVesselId, user?.id, vesselHasCrewDataAccess, joinApprovedIds, seatsKnown]);
 
     // When viewing period changes or user switches to vessel view: load vessel breakdown only if we don't have cached data for this member+period (avoids refetch when toggling Crew ↔ Vessel, so numbers stay consistent)
     useEffect(() => {
-        if (!effectiveMember || currentUserProfile?.role !== 'vessel' || effectiveMember.accessRequest?.status !== 'approved') return;
+        if (!effectiveMember || currentUserProfile?.role !== 'vessel' || !vesselHasCrewDataAccess(effectiveMember)) return;
         if (breakdownViewSource !== 'vessel') return;
         if (!currentUserProfile?.activeVesselId || !user?.id) return;
         const start = effectiveMember.assignment.startDate;
@@ -2787,6 +2927,22 @@ export default function CrewPage() {
     ) => {
         const section = opts?.section ?? (opts?.soft ? crewDossierSection : 'overview');
         const soft = opts?.soft === true;
+
+        const requestedMember = crewMembers.find(m =>
+            m.profile.id === memberId &&
+            (!assignmentId || m.assignment.id === assignmentId)
+        );
+        if (requestedMember && !canOpenCrewProfile(requestedMember)) {
+            setSelectedCrewMemberId(null);
+            setSelectedAssignmentId(null);
+            if (!soft) {
+                toast({
+                    title: 'Approval needed',
+                    description: 'Approve this crew member before opening their profile.',
+                });
+            }
+            return;
+        }
 
         if (!soft || selectedCrewMemberId !== memberId) {
             setSelectedCrewMemberId(memberId);
@@ -2854,14 +3010,14 @@ export default function CrewPage() {
         
         // Load sea time data if access is approved and not already loaded
         // This will also fetch leave periods from logs
-        if (member.accessRequest?.status === 'approved' && !member.seaTimeData && !loadingSeaTime.has(memberId)) {
+        if (vesselHasCrewDataAccess(member) && !member.seaTimeData && !loadingSeaTime.has(memberId)) {
             await loadSeaTimeData(member);
         }
         // Default view is vessel: load vessel breakdown when member has access so Days breakdown shows vessel data
         // Soft restore: skip if snapshot already has breakdown (avoids Loading… flash).
-        if (member.accessRequest?.status === 'approved' && !soft) {
+        if (vesselHasCrewDataAccess(member) && !soft) {
             loadVesselBreakdownForView(member);
-        } else if (member.accessRequest?.status === 'approved' && soft) {
+        } else if (vesselHasCrewDataAccess(member) && soft) {
             const start = member.assignment.startDate;
             const end = member.assignment.endDate ?? new Date().toISOString().split('T')[0];
             const hasBreakdown =
@@ -2951,7 +3107,7 @@ export default function CrewPage() {
                 }
 
                 // When crew has given permission (approved access), also fetch all testimonials for this member/vessel so vessel can view and print
-                if (member.accessRequest?.status === 'approved') {
+                if (vesselHasCrewDataAccess(member)) {
                     const { data: allTestimonials, error: allError } = await supabase
                         .from('testimonials')
                         .select('*')
@@ -3005,7 +3161,13 @@ export default function CrewPage() {
             stored?.memberId ||
             null;
         if (!memberId) return;
-        if (!crewMembers.some((m) => m.profile.id === memberId)) return;
+        const restoreMember = crewMembers.find((m) => m.profile.id === memberId);
+        if (!restoreMember) return;
+        if (!canOpenCrewProfile(restoreMember)) {
+            setSelectedCrewMemberId(null);
+            setSelectedAssignmentId(null);
+            return;
+        }
 
         const assignmentId =
             searchParams?.get('assignment') ||
@@ -3036,7 +3198,7 @@ export default function CrewPage() {
             soft: true,
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [searchParams, crewMembers, currentUserProfile?.activeVesselId]);
+    }, [searchParams, crewMembers, currentUserProfile?.activeVesselId, seatsKnown, joinApprovedIds]);
 
     // Keep in-memory snapshot fresh so remounts paint without a loading flash.
     useEffect(() => {
@@ -3104,7 +3266,7 @@ export default function CrewPage() {
         if (!effectiveMember) return [];
 
         const allLeavePeriods: Array<{ startDate: string; endDate: string }> = [];
-        const hasAccess = effectiveMember.accessRequest?.status === 'approved';
+        const hasAccess = vesselHasCrewDataAccess(effectiveMember);
 
         if (hasAccess) {
             if (effectiveMember.leavePeriods) {
@@ -3229,7 +3391,7 @@ export default function CrewPage() {
 
     // When crew has granted access: vessel leave is used for calculations. Detect conflict if crew's logs differ from vessel.
     const leaveConflictInfo = useMemo(() => {
-        if (!effectiveMember || effectiveMember.accessRequest?.status !== 'approved') return null;
+        if (!effectiveMember || !vesselHasCrewDataAccess(effectiveMember)) return null;
         const startStr = effectiveMember.assignment?.startDate;
         if (!startStr) return null;
         const startDate = parse(startStr, 'yyyy-MM-dd', new Date());
@@ -3295,7 +3457,7 @@ export default function CrewPage() {
     /** Vessel account: which Documents sub-tab to open first (most recently useful content). */
     const vesselDocumentsDefaultTab = useMemo((): 'testimonials' | 'proof' => {
         if (currentUserProfile?.role !== 'vessel') return 'testimonials';
-        const approved = effectiveMember?.accessRequest?.status === 'approved';
+        const approved = vesselHasCrewDataAccess(effectiveMember);
         const nOfficial = approved ? effectivePeriodFiltered.testimonials.length : 0;
         const nDraft = effectivePeriodFiltered.vesselGeneratedTestimonials.length;
         const nProof = effectivePeriodFiltered.proofOfServiceEntries.length;
@@ -3304,7 +3466,8 @@ export default function CrewPage() {
         return 'testimonials';
     }, [
         currentUserProfile?.role,
-        effectiveMember?.accessRequest?.status,
+        effectiveMember,
+        vesselHasCrewDataAccess,
         effectivePeriodFiltered.testimonials.length,
         effectivePeriodFiltered.proofOfServiceEntries.length,
         effectivePeriodFiltered.vesselGeneratedTestimonials.length,
@@ -3316,7 +3479,7 @@ export default function CrewPage() {
             return [] as Array<{ kind: 'official'; t: Testimonial } | { kind: 'vessel_draft'; t: VesselGeneratedTestimonial }>;
         }
         const rows: Array<{ kind: 'official'; t: Testimonial } | { kind: 'vessel_draft'; t: VesselGeneratedTestimonial }> = [];
-        if (effectiveMember?.accessRequest?.status === 'approved') {
+        if (vesselHasCrewDataAccess(effectiveMember)) {
             for (const t of effectivePeriodFiltered.testimonials) rows.push({ kind: 'official', t });
         }
         for (const t of effectivePeriodFiltered.vesselGeneratedTestimonials) rows.push({ kind: 'vessel_draft', t });
@@ -3328,18 +3491,20 @@ export default function CrewPage() {
         return rows;
     }, [
         currentUserProfile?.role,
-        effectiveMember?.accessRequest?.status,
+        effectiveMember,
+        vesselHasCrewDataAccess,
         effectivePeriodFiltered.testimonials,
         effectivePeriodFiltered.vesselGeneratedTestimonials,
     ]);
 
     const vesselTestimonialsTabCount = useMemo(() => {
         if (currentUserProfile?.role !== 'vessel') return 0;
-        const approved = effectiveMember?.accessRequest?.status === 'approved';
+        const approved = vesselHasCrewDataAccess(effectiveMember);
         return (approved ? effectivePeriodFiltered.testimonials.length : 0) + effectivePeriodFiltered.vesselGeneratedTestimonials.length;
     }, [
         currentUserProfile?.role,
-        effectiveMember?.accessRequest?.status,
+        effectiveMember,
+        vesselHasCrewDataAccess,
         effectivePeriodFiltered.testimonials.length,
         effectivePeriodFiltered.vesselGeneratedTestimonials.length,
     ]);
@@ -4063,7 +4228,7 @@ export default function CrewPage() {
             // Fetch logs and calculate standby periods
             let standbyPeriods: Array<{ passageStartDate: string; passageEndDate: string; standbyDays: number }> = [];
             try {
-                const hasApprovedAccess = selectedMemberData.accessRequest?.status === 'approved';
+                const hasApprovedAccess = vesselHasCrewDataAccess(selectedMemberData);
                 let logs: StateLog[] = [];
                 
                 if (hasApprovedAccess && testimonial.data_source === 'crew') {
@@ -4453,7 +4618,7 @@ export default function CrewPage() {
             // Fetch logs and calculate standby periods (match documents page: crew logs only when access + non-vessel source)
             let standbyPeriods: Array<{ passageStartDate: string; passageEndDate: string; standbyDays: number }> = [];
             try {
-                const hasApprovedAccess = selectedMemberData.accessRequest?.status === 'approved';
+                const hasApprovedAccess = vesselHasCrewDataAccess(selectedMemberData);
                 const useCrewLogs = hasApprovedAccess && testimonial.data_source !== 'vessel';
                 const vesselManagerId = (vessel as any)?.vessel_manager_id ?? null;
                 const targetUserId = useCrewLogs
@@ -4751,7 +4916,7 @@ export default function CrewPage() {
             const startDateStr = formatDate(documentStartDate, 'yyyy-MM-dd');
             const endDateStr = formatDate(documentEndDate, 'yyyy-MM-dd');
             
-            const hasApprovedAccess = selectedMemberData.accessRequest?.status === 'approved';
+            const hasApprovedAccess = vesselHasCrewDataAccess(selectedMemberData);
             const useCrewLogs = hasApprovedAccess && (selectedDataSource === null || selectedDataSource === 'crew');
             
             let filteredLogs: StateLog[] = [];
@@ -5097,7 +5262,7 @@ export default function CrewPage() {
                     console.error('[CREW PAGE] Error checking access request:', accessError);
                 }
 
-                hasApprovedAccess = !!accessRequest;
+                hasApprovedAccess = !!accessRequest || vesselHasCrewDataAccess(selectedMemberData);
                 // When no approved access we still allow saving: use vessel data (data_source: 'vessel')
             } else {
                 hasApprovedAccess = true;
@@ -5250,7 +5415,7 @@ export default function CrewPage() {
                     console.error('[CREW PAGE] Error checking access request:', accessError);
                 }
 
-                hasApprovedAccess = !!accessRequest;
+                hasApprovedAccess = !!accessRequest || vesselHasCrewDataAccess(selectedMemberData);
                 // When no approved access we still allow generation: use vessel data (data_source: 'vessel')
             } else {
                 // Admins can use either data source
@@ -5395,7 +5560,7 @@ export default function CrewPage() {
             const startDateStr = formatDate(documentStartDate, 'yyyy-MM-dd');
             const endDateStr = formatDate(documentEndDate, 'yyyy-MM-dd');
             const calendarDays = differenceInDays(documentEndDate, documentStartDate) + 1;
-            const dataSource = selectedMemberData.accessRequest?.status === 'approved'
+            const dataSource = vesselHasCrewDataAccess(selectedMemberData)
                 ? (selectedDataSource || 'crew')
                 : 'vessel';
 
@@ -5523,7 +5688,7 @@ export default function CrewPage() {
             const startDateStr = formatDate(documentStartDate, 'yyyy-MM-dd');
             const endDateStr = formatDate(documentEndDate, 'yyyy-MM-dd');
             const calendarDays = differenceInDays(documentEndDate, documentStartDate) + 1;
-            const dataSource = selectedMemberData.accessRequest?.status === 'approved'
+            const dataSource = vesselHasCrewDataAccess(selectedMemberData)
                 ? (selectedDataSource || 'crew')
                 : 'vessel';
 
@@ -5668,7 +5833,7 @@ export default function CrewPage() {
             const startDateStr = formatDate(documentStartDate, 'yyyy-MM-dd');
             const endDateStr = formatDate(documentEndDate, 'yyyy-MM-dd');
             const calendarDays = differenceInDays(documentEndDate, documentStartDate) + 1;
-            const dataSource = selectedMemberData.accessRequest?.status === 'approved'
+            const dataSource = vesselHasCrewDataAccess(selectedMemberData)
                 ? (selectedDataSource || 'crew')
                 : 'vessel';
 
@@ -6134,21 +6299,21 @@ export default function CrewPage() {
     }
 
     // Show focused view if crew member is selected (for vessel managers only)
-    if (selectedMemberData && currentUserProfile?.role === 'vessel') {
+    if (selectedMemberData && currentUserProfile?.role === 'vessel' && canOpenCrewProfile(selectedMemberData)) {
         const fullName = `${selectedMemberData.profile.firstName || ''} ${selectedMemberData.profile.lastName || ''}`.trim() || selectedMemberData.profile.username;
         
         // ---- Derived flags for the data-source switcher --------------------
         // `hasAccess` = crew member has shared their personal logs with the
         // vessel (so the manager can compare). When false, we ALWAYS show
         // vessel-recorded data because there's no other source available.
-        const hasAccess = selectedMemberData.accessRequest?.status === 'approved';
+        const hasAccess = vesselHasCrewDataAccess(selectedMemberData);
         const isUsingVesselSource = hasAccess ? breakdownViewSource === 'vessel' : true;
         const activeSourceLabel = isUsingVesselSource ? 'Vessel logs' : 'Crew logs';
         const sourceExplainer = hasAccess
             ? (isUsingVesselSource
                 ? "Showing the vessel's own daily state logs for this period."
                 : "Showing the crew member's personal logs (shared with the vessel).")
-            : "Crew member hasn't shared their personal logs — showing the vessel's own daily state logs.";
+            : "This crew stay is not approved yet — showing the vessel's own daily state logs.";
 
         const calendarVesselId = currentUserProfile.activeVesselId ?? null;
         const calendarVesselMeta = calendarVesselId
@@ -6202,7 +6367,7 @@ export default function CrewPage() {
         const dossierDocCount =
             effectivePeriodFiltered.proofOfServiceEntries.length +
             effectivePeriodFiltered.vesselGeneratedTestimonials.length +
-            (effectiveMember?.accessRequest?.status === 'approved'
+            (vesselHasCrewDataAccess(effectiveMember)
                 ? effectivePeriodFiltered.testimonials.length
                 : 0);
 
@@ -6220,7 +6385,7 @@ export default function CrewPage() {
                 key: 'totalDays',
                 label: 'Days in period',
                 value: dossierSeaData?.totalDays ?? '—',
-                hint: 'Calendar days in selected period',
+                hint: 'Calendar days on this stay',
                 loading: dossierSeaLoading,
             },
             {
@@ -6233,7 +6398,7 @@ export default function CrewPage() {
                 key: 'documents',
                 label: 'Documents',
                 value: dossierDocCount,
-                hint: 'PoS · testimonials · drafts',
+                hint: 'Proof of service and testimonials',
             },
         ];
 
@@ -6242,7 +6407,7 @@ export default function CrewPage() {
             dossierAttention.push({
                 id: 'leave-conflict',
                 title: 'Leave conflict',
-                description: `Crew logs show ${leaveConflictInfo.crewLeaveDays} leave days; vessel has ${leaveConflictInfo.vesselLeaveDays}. Vessel leave is used for calculations.`,
+                description: `Crew logs show ${leaveConflictInfo.crewLeaveDays} leave days. Vessel leave is ${leaveConflictInfo.vesselLeaveDays} days and is used for calculations.`,
                 actionLabel: 'Review leave',
                 onAction: () => goToDossierSection('leave'),
             });
@@ -6252,8 +6417,8 @@ export default function CrewPage() {
                 id: 'official-details',
                 title: 'Official details incomplete',
                 description:
-                    'Some fields needed for AMSA / MCA / Nav Watch PDFs are still missing.',
-                actionLabel: 'Open profile',
+                    'Some fields needed for sea service documents are still missing.',
+                actionLabel: 'Open details',
                 onAction: () => goToDossierSection('profile'),
             });
         }
@@ -6333,22 +6498,18 @@ export default function CrewPage() {
                     : (dossierSeaData.onLeaveDays ?? 0);
             return (
                 <div className="space-y-3">
-                    <p className="text-[11px] text-muted-foreground leading-snug">{sourceExplainer}</p>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <p className="text-sm text-muted-foreground">{sourceExplainer}</p>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                         <MiniStatTile label="Underway" value={dossierSeaData.underwayDays ?? 0} tone="blue" />
                         <MiniStatTile label="Moored" value={dossierSeaData.inPortDays ?? 0} tone="green" />
                         <MiniStatTile label="At anchor" value={dossierSeaData.atAnchorDays ?? 0} tone="orange" />
                         <MiniStatTile label="Standby" value={dossierSeaData.standbyDays ?? 0} tone="purple" />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                         <MiniStatTile label="In yard" value={dossierSeaData.inYardDays ?? 0} tone="muted" />
                         <MiniStatTile label="On leave" value={displayOnLeaveDays} tone="muted" />
                         <MiniStatTile label="Total days" value={dossierSeaData.totalDays ?? 0} tone="muted" />
                         {dossierSeaData.atSeaDays != null ? (
-                            <MiniStatTile label="At sea (voyage)" value={dossierSeaData.atSeaDays} tone="muted" />
-                        ) : (
-                            <div className="hidden sm:block" />
-                        )}
+                            <MiniStatTile label="At sea" value={dossierSeaData.atSeaDays} tone="muted" />
+                        ) : null}
                     </div>
                 </div>
             );
@@ -6356,19 +6517,31 @@ export default function CrewPage() {
 
         return (
             <div className="flex flex-col gap-6">
-                <DashboardHeader
-                    title={fullName}
-                    description={selectedMemberData.profile.email || 'Crew member'}
-                    actions={
+                <div className="flex flex-col gap-4 border-b border-border pb-5">
+                    <button
+                        type="button"
+                        onClick={handleBackToCrewList}
+                        className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                        <ChevronLeft className="h-4 w-4" />
+                        Back to crew
+                    </button>
+                    <div className="flex flex-col gap-4">
+                        <div className="min-w-0">
+                            <h1 className="text-2xl font-medium tracking-tight text-foreground">{fullName}</h1>
+                            <p className="mt-1 text-sm text-muted-foreground">
+                                {[
+                                    selectedMemberData.assignment.position || 'Position not set',
+                                    selectedMemberData.profile.email || null,
+                                ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                            </p>
+                        </div>
                         <div className="flex flex-wrap items-center gap-2">
-                            {selectedMemberData.assignment.position && (
-                                <Badge variant="secondary" className="rounded-lg text-xs font-medium">
-                                    {selectedMemberData.assignment.position}
-                                </Badge>
-                            )}
                             {currentUserProfile?.role === 'vessel' && (
                                 <div
-                                    className="flex items-center gap-2 rounded-lg border px-2.5 py-1"
+                                    className="flex items-center gap-2 rounded-lg border px-3 py-1.5"
                                     title={
                                         (() => {
                                             const rotation = effectiveRotationFor(selectedMemberData.profile.id);
@@ -6380,11 +6553,11 @@ export default function CrewPage() {
                                     }
                                 >
                                     {togglingOnboardIds.has(selectedMemberData.assignment.id) && (
-                                        <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
                                     )}
                                     <span
                                         className={cn(
-                                            'text-[10px] font-medium uppercase tracking-wide',
+                                            'text-sm font-medium',
                                             selectedMemberData.assignment.onboard
                                                 ? 'text-emerald-700 dark:text-emerald-400'
                                                 : 'text-muted-foreground',
@@ -6407,14 +6580,21 @@ export default function CrewPage() {
                             <Button
                                 variant="outline"
                                 size="sm"
-                                className="rounded-lg"
-                                onClick={handleBackToCrewList}
+                                onClick={() => {
+                                    goToDossierSection('leave');
+                                    setIsLeavePeriodDialogOpen(true);
+                                }}
                             >
-                                Back to crew
+                                Add leave
+                            </Button>
+                            <Button size="sm" className="whitespace-nowrap" asChild>
+                                <Link href={`/dashboard/documents?crewId=${selectedMemberData.profile.id}`}>
+                                    Create document
+                                </Link>
                             </Button>
                         </div>
-                    }
-                />
+                    </div>
+                </div>
 
                 <CrewMemberDossier
                     section={crewDossierSection}
@@ -6429,269 +6609,87 @@ export default function CrewPage() {
                     dataSourceControl={dataSourceControl}
                     periodControl={
                         (selectedMemberData.otherAssignments?.length ?? 0) > 0 ? (
-                            <Card className="rounded-xl border shadow-none">
-                                <CardContent className="p-4 sm:p-5">
-                                    <div className="flex items-start justify-between flex-wrap gap-3 mb-3">
-                                        <div>
-                                            <h3 className="text-sm font-semibold tracking-tight">Service period</h3>
-                                            <p className="text-xs text-muted-foreground mt-0.5">
-                                                Scope the dossier to one assignment period — or view everything combined.
-                                            </p>
-                                        </div>
-                                        <p className="text-xs text-muted-foreground">
-                                            Showing:{' '}
-                                            <span className="font-medium text-foreground">
-                                                {viewingServicePeriod === 'current' && 'Current period'}
-                                                {viewingServicePeriod === 'all' && 'All periods combined'}
-                                                {viewingServicePeriod !== 'current' &&
-                                                    viewingServicePeriod !== 'all' &&
-                                                    effectiveMember &&
-                                                    `${format(new Date(effectiveMember.assignment.startDate), 'dd MMM yyyy')} – ${
-                                                        effectiveMember.assignment.endDate
-                                                            ? format(new Date(effectiveMember.assignment.endDate), 'dd MMM yyyy')
-                                                            : 'present'
-                                                    }`}
-                                            </span>
-                                        </p>
-                                    </div>
-                                    <div className="flex flex-wrap gap-2">
+                            <div className="space-y-2">
+                                <div>
+                                    <h3 className="text-sm font-medium text-foreground">Stay</h3>
+                                    <p className="text-sm text-muted-foreground">
+                                        Show one period on this vessel, or every stay combined.
+                                    </p>
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                    <Button
+                                        variant={viewingServicePeriod === 'current' ? 'default' : 'outline'}
+                                        size="sm"
+                                        onClick={() => setViewingServicePeriod('current')}
+                                    >
+                                        Current
+                                    </Button>
+                                    {selectedMemberData.otherAssignments!.map((a) => (
                                         <Button
-                                            variant={viewingServicePeriod === 'current' ? 'default' : 'outline'}
+                                            key={a.id}
+                                            variant={viewingServicePeriod === a.id ? 'default' : 'outline'}
                                             size="sm"
-                                            className="rounded-lg"
-                                            onClick={() => setViewingServicePeriod('current')}
+                                            className="whitespace-nowrap"
+                                            onClick={() => setViewingServicePeriod(a.id)}
                                         >
-                                            Current
+                                            {format(new Date(a.startDate), 'd MMM yyyy')} –{' '}
+                                            {a.endDate ? format(new Date(a.endDate), 'd MMM yyyy') : 'present'}
                                         </Button>
-                                        {selectedMemberData.otherAssignments!.map((a) => (
-                                            <Button
-                                                key={a.id}
-                                                variant={viewingServicePeriod === a.id ? 'default' : 'outline'}
-                                                size="sm"
-                                                className="rounded-lg text-left whitespace-nowrap"
-                                                onClick={() => setViewingServicePeriod(a.id)}
-                                            >
-                                                {format(new Date(a.startDate), 'dd MMM yyyy')} –{' '}
-                                                {a.endDate ? format(new Date(a.endDate), 'dd MMM yyyy') : 'present'}
-                                            </Button>
-                                        ))}
-                                        <Button
-                                            variant={viewingServicePeriod === 'all' ? 'default' : 'outline'}
-                                            size="sm"
-                                            className="rounded-lg"
-                                            onClick={() => setViewingServicePeriod('all')}
-                                        >
-                                            All
-                                        </Button>
-                                    </div>
-                                </CardContent>
-                            </Card>
+                                    ))}
+                                    <Button
+                                        variant={viewingServicePeriod === 'all' ? 'default' : 'outline'}
+                                        size="sm"
+                                        onClick={() => setViewingServicePeriod('all')}
+                                    >
+                                        All stays
+                                    </Button>
+                                </div>
+                            </div>
                         ) : null
                     }
                 >
                     {crewDossierSection === 'overview' && (
                         <div className="space-y-6">
-                            <div className="grid gap-4 lg:grid-cols-2">
-                                <div className="space-y-3 rounded-xl border bg-muted/15 p-4">
-                                    <div>
-                                        <h3 className="text-sm font-semibold tracking-tight">Sea time breakdown</h3>
-                                        <p className="text-[11px] text-muted-foreground mt-0.5">
-                                            Primary day states for the selected period.
-                                        </p>
-                                    </div>
-                                    {renderSeaTimeBreakdown()}
+                            <section className="space-y-3">
+                                <div>
+                                    <h3 className="text-base font-medium text-foreground">Sea time breakdown</h3>
+                                    <p className="mt-0.5 text-sm text-muted-foreground">
+                                        Day states for this stay.
+                                    </p>
                                 </div>
-                                <div className="space-y-3 rounded-xl border bg-muted/15 p-4">
-                                    <div>
-                                        <h3 className="text-sm font-semibold tracking-tight">Quick actions</h3>
-                                        <p className="text-[11px] text-muted-foreground mt-0.5">
-                                            Common tasks for this crew member.
-                                        </p>
-                                    </div>
-                                    <div className="grid gap-2 sm:grid-cols-2">
-                                        <Button
-                                            variant="outline"
-                                            className="h-auto justify-start rounded-xl px-3 py-3 text-left"
-                                            asChild
-                                        >
-                                            <Link href={`/dashboard/documents?crewId=${selectedMemberData.profile.id}`}>
-                                                <FileText className="mr-2 h-4 w-4 shrink-0" />
-                                                <span>
-                                                    <span className="block text-sm font-medium">Generate documents</span>
-                                                    <span className="block text-[11px] text-muted-foreground font-normal">
-                                                        Testimonials, proof of service &amp; Nav Watch
-                                                    </span>
-                                                </span>
-                                            </Link>
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            className="h-auto justify-start rounded-xl px-3 py-3 text-left"
-                                            onClick={() => {
-                                                goToDossierSection('leave');
-                                                setIsLeavePeriodDialogOpen(true);
-                                            }}
-                                        >
-                                            <CalendarDays className="mr-2 h-4 w-4 shrink-0" />
-                                            <span>
-                                                <span className="block text-sm font-medium">Add leave</span>
-                                                <span className="block text-[11px] text-muted-foreground font-normal">
-                                                    Exclude days from sea time
-                                                </span>
-                                            </span>
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            className="h-auto justify-start rounded-xl px-3 py-3 text-left"
-                                            onClick={() => goToDossierSection('profile')}
-                                        >
-                                            <UserIcon className="mr-2 h-4 w-4 shrink-0" />
-                                            <span>
-                                                <span className="block text-sm font-medium">Official details</span>
-                                                <span className="block text-[11px] text-muted-foreground font-normal">
-                                                    {isCrewDetailsComplete ? 'Ready for PDFs' : 'Complete for PDFs'}
-                                                </span>
-                                            </span>
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            className="h-auto justify-start rounded-xl px-3 py-3 text-left"
-                                            onClick={() => goToDossierSection('career')}
-                                        >
-                                            <Award className="mr-2 h-4 w-4 shrink-0" />
-                                            <span>
-                                                <span className="block text-sm font-medium">Career progress</span>
-                                                <span className="block text-[11px] text-muted-foreground font-normal">
-                                                    {hasAccess ? 'Next ticket & certificates' : 'Requires data access'}
-                                                </span>
-                                            </span>
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            className="h-auto justify-start rounded-xl px-3 py-3 text-left"
-                                            onClick={() => goToDossierSection('calendar')}
-                                        >
-                                            <Calendar className="mr-2 h-4 w-4 shrink-0" />
-                                            <span>
-                                                <span className="block text-sm font-medium">Open calendar</span>
-                                                <span className="block text-[11px] text-muted-foreground font-normal">
-                                                    Daily vessel / crew states
-                                                </span>
-                                            </span>
-                                        </Button>
-                                    </div>
-                                </div>
-                            </div>
+                                {renderSeaTimeBreakdown()}
+                            </section>
 
-                            <div className="grid gap-4 lg:grid-cols-2">
-                                <div className="space-y-3 rounded-xl border p-4">
+                            <div className="grid gap-6 lg:grid-cols-2">
+                                <section className="space-y-3">
                                     <div className="flex items-center justify-between gap-2">
-                                        <h3 className="text-sm font-semibold tracking-tight">Recent documents</h3>
+                                        <h3 className="text-base font-medium text-foreground">Leave</h3>
                                         <Button
                                             type="button"
                                             variant="ghost"
                                             size="sm"
-                                            className="h-7 rounded-lg text-xs"
-                                            onClick={() => goToDossierSection('documents')}
-                                        >
-                                            View all
-                                            <ChevronRight className="ml-1 h-3.5 w-3.5" />
-                                        </Button>
-                                    </div>
-                                    {dossierDocCount === 0 ? (
-                                        <p className="text-xs text-muted-foreground py-2">
-                                            No documents in this period yet.{' '}
-                                            <Link
-                                                href="/dashboard/documents"
-                                                className="text-primary underline underline-offset-2"
-                                            >
-                                                Open generator
-                                            </Link>
-                                        </p>
-                                    ) : (
-                                        <ul className="space-y-2">
-                                            {[
-                                                ...effectivePeriodFiltered.proofOfServiceEntries.map((e) => ({
-                                                    id: e.id,
-                                                    kind: 'Proof of service',
-                                                    label: `${format(parse(e.startDate, 'yyyy-MM-dd', new Date()), 'dd MMM yyyy')} – ${format(parse(e.endDate, 'yyyy-MM-dd', new Date()), 'dd MMM yyyy')}`,
-                                                    code: e.verificationCode || null,
-                                                })),
-                                                ...effectivePeriodFiltered.vesselGeneratedTestimonials.map((t) => ({
-                                                    id: t.id,
-                                                    kind: 'Verified testimonial',
-                                                    label: `${format(parse(t.start_date, 'yyyy-MM-dd', new Date()), 'dd MMM yyyy')} – ${format(parse((t.end_date || t.start_date) as string, 'yyyy-MM-dd', new Date()), 'dd MMM yyyy')}`,
-                                                    code: null as string | null,
-                                                })),
-                                                ...(effectiveMember?.accessRequest?.status === 'approved'
-                                                    ? effectivePeriodFiltered.testimonials.map((t) => ({
-                                                          id: t.id,
-                                                          kind: 'Approved testimonial',
-                                                          label: `${format(parse(t.start_date, 'yyyy-MM-dd', new Date()), 'dd MMM yyyy')} – ${format(parse(t.end_date, 'yyyy-MM-dd', new Date()), 'dd MMM yyyy')}`,
-                                                          code: (t as { testimonial_code?: string | null }).testimonial_code ?? null,
-                                                      }))
-                                                    : []),
-                                            ]
-                                                .slice(0, 4)
-                                                .map((doc) => (
-                                                    <li
-                                                        key={`${doc.kind}-${doc.id}`}
-                                                        className="flex items-start justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2"
-                                                    >
-                                                        <div className="min-w-0">
-                                                            <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                                                                {doc.kind}
-                                                            </p>
-                                                            <p className="text-xs font-medium truncate">{doc.label}</p>
-                                                            {doc.code ? (
-                                                                <p className="text-[11px] font-mono text-muted-foreground mt-0.5">
-                                                                    {doc.code}
-                                                                </p>
-                                                            ) : null}
-                                                        </div>
-                                                    </li>
-                                                ))}
-                                        </ul>
-                                    )}
-                                </div>
-
-                                <div className="space-y-3 rounded-xl border p-4">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <h3 className="text-sm font-semibold tracking-tight">Leave</h3>
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="sm"
-                                            className="h-7 rounded-lg text-xs"
                                             onClick={() => goToDossierSection('leave')}
                                         >
                                             Manage
-                                            <ChevronRight className="ml-1 h-3.5 w-3.5" />
+                                            <ChevronRight className="ml-1 h-4 w-4" />
                                         </Button>
                                     </div>
                                     {effectivePeriodFiltered.leavePeriods.length === 0 ? (
-                                        <p className="text-xs text-muted-foreground py-2">
-                                            No vessel leave periods recorded for this assignment.
+                                        <p className="text-sm text-muted-foreground">
+                                            No vessel leave recorded for this stay.
                                         </p>
                                     ) : (
-                                        <ul className="space-y-2">
-                                            {effectivePeriodFiltered.leavePeriods.slice(0, 3).map((period) => {
+                                        <ul className="divide-y divide-border rounded-lg border">
+                                            {effectivePeriodFiltered.leavePeriods.slice(0, 4).map((period) => {
                                                 const startDate = parse(period.startDate, 'yyyy-MM-dd', new Date());
                                                 const endDate = parse(period.endDate, 'yyyy-MM-dd', new Date());
                                                 const days = eachDayOfInterval({ start: startDate, end: endDate }).length;
                                                 return (
-                                                    <li
-                                                        key={period.id}
-                                                        className="rounded-lg border bg-muted/20 px-3 py-2"
-                                                    >
-                                                        <p className="text-xs font-medium">
-                                                            {format(startDate, 'MMM d, yyyy')} – {format(endDate, 'MMM d, yyyy')}
+                                                    <li key={period.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                                                        <p className="text-sm font-medium">
+                                                            {format(startDate, 'd MMM yyyy')} – {format(endDate, 'd MMM yyyy')}
                                                         </p>
-                                                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                                                        <p className="text-sm text-muted-foreground">
                                                             {days} {days === 1 ? 'day' : 'days'}
                                                         </p>
                                                     </li>
@@ -6699,7 +6697,62 @@ export default function CrewPage() {
                                             })}
                                         </ul>
                                     )}
-                                </div>
+                                </section>
+
+                                <section className="space-y-3">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <h3 className="text-base font-medium text-foreground">Documents</h3>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={() => goToDossierSection('documents')}
+                                        >
+                                            View all
+                                            <ChevronRight className="ml-1 h-4 w-4" />
+                                        </Button>
+                                    </div>
+                                    {dossierDocCount === 0 ? (
+                                        <p className="text-sm text-muted-foreground">
+                                            No documents for this stay yet.{' '}
+                                            <Link
+                                                href={`/dashboard/documents?crewId=${selectedMemberData.profile.id}`}
+                                                className="text-foreground underline underline-offset-2"
+                                            >
+                                                Create one
+                                            </Link>
+                                        </p>
+                                    ) : (
+                                        <ul className="divide-y divide-border rounded-lg border">
+                                            {[
+                                                ...effectivePeriodFiltered.proofOfServiceEntries.map((e) => ({
+                                                    id: e.id,
+                                                    kind: 'Proof of service',
+                                                    label: `${format(parse(e.startDate, 'yyyy-MM-dd', new Date()), 'd MMM yyyy')} – ${format(parse(e.endDate, 'yyyy-MM-dd', new Date()), 'd MMM yyyy')}`,
+                                                })),
+                                                ...effectivePeriodFiltered.vesselGeneratedTestimonials.map((t) => ({
+                                                    id: t.id,
+                                                    kind: 'Verified testimonial',
+                                                    label: `${format(parse(t.start_date, 'yyyy-MM-dd', new Date()), 'd MMM yyyy')} – ${format(parse((t.end_date || t.start_date) as string, 'yyyy-MM-dd', new Date()), 'd MMM yyyy')}`,
+                                                })),
+                                                ...(vesselHasCrewDataAccess(effectiveMember)
+                                                    ? effectivePeriodFiltered.testimonials.map((t) => ({
+                                                          id: t.id,
+                                                          kind: 'Approved testimonial',
+                                                          label: `${format(parse(t.start_date, 'yyyy-MM-dd', new Date()), 'd MMM yyyy')} – ${format(parse(t.end_date, 'yyyy-MM-dd', new Date()), 'd MMM yyyy')}`,
+                                                      }))
+                                                    : []),
+                                            ]
+                                                .slice(0, 4)
+                                                .map((doc) => (
+                                                    <li key={`${doc.kind}-${doc.id}`} className="px-4 py-3">
+                                                        <p className="text-sm text-muted-foreground">{doc.kind}</p>
+                                                        <p className="text-sm font-medium">{doc.label}</p>
+                                                    </li>
+                                                ))}
+                                        </ul>
+                                    )}
+                                </section>
                             </div>
                         </div>
                     )}
@@ -6773,13 +6826,13 @@ export default function CrewPage() {
                             <div className="space-y-4">
                                 <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
                                     <div>
-                                        <h3 className="text-lg font-semibold">Leave Periods</h3>
+                                        <h3 className="text-base font-medium">Leave</h3>
                                         <p className="text-sm text-muted-foreground mt-1">
-                                            Track leave periods to exclude them from sea time calculations.
+                                            Leave days are excluded from sea time.
                                         </p>
                                     </div>
                                     <div className="flex items-center gap-3">
-                                        {selectedMemberData?.accessRequest?.status === 'approved' && (
+                                        {vesselHasCrewDataAccess(selectedMemberData) && (
                                             <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                                                 <span>View:</span>
                                                 <button
@@ -6817,15 +6870,11 @@ export default function CrewPage() {
                                     </div>
                                 </div>
 
-                                {selectedMemberData?.accessRequest?.status === 'approved' && (
-                                    <Alert className="border-primary/30 bg-primary/5 dark:bg-primary/10">
-                                        <AlertCircle className="h-4 w-4 text-primary" />
-                                        <AlertTitle>Vessel leave is used for calculations</AlertTitle>
-                                        <AlertDescription>
-                                            When the crew member has given access, vessel leave periods are used for all sea time calculations and document date ranges.
-                                        </AlertDescription>
-                                    </Alert>
-                                )}
+                                {vesselHasCrewDataAccess(selectedMemberData) ? (
+                                    <p className="text-sm text-muted-foreground">
+                                        Vessel leave is used for sea time and document dates.
+                                    </p>
+                                ) : null}
 
                                 {leaveConflictInfo?.conflict && (
                                     <Alert variant="destructive" className="border-amber-500/50 bg-amber-50 dark:bg-amber-950/30">
@@ -6981,9 +7030,9 @@ export default function CrewPage() {
                     {crewDossierSection === 'career' && (
                             <div className="space-y-4">
                                 <div>
-                                    <h3 className="text-lg font-semibold">Career</h3>
+                                    <h3 className="text-base font-medium">Career</h3>
                                     <p className="mt-1 text-sm text-muted-foreground">
-                                        Ticket ladder, requirements, and sea time for this crew member. Certificates live under Documents.
+                                        Ticket progress and sea time for this crew member. Certificates are under Documents.
                                     </p>
                                 </div>
                                 {hasAccess ? (
@@ -6996,7 +7045,7 @@ export default function CrewPage() {
                                         <AlertTriangle className="h-4 w-4" />
                                         <AlertTitle>Data access required</AlertTitle>
                                         <AlertDescription>
-                                            Request data access from this crew member. Once approved, you can view their certificates, ticket progress, and remaining requirements.
+                                            Approve this crew member onto the vessel to view their certificates, ticket progress, and remaining requirements.
                                         </AlertDescription>
                                     </Alert>
                                 )}
@@ -7008,11 +7057,9 @@ export default function CrewPage() {
                                     <>
                                         <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
                                             <div>
-                                                <h3 className="text-lg font-semibold">Documents</h3>
+                                                <h3 className="text-base font-medium">Documents</h3>
                                                 <p className="text-sm text-muted-foreground mt-1">
-                                                    Certificates, testimonials, proof of service, and application documents for this crew member. Generate new documents in{' '}
-                                                    <Link href={`/dashboard/documents?crewId=${selectedMemberData.profile.id}`} className="text-primary underline underline-offset-2 font-medium">Create document</Link>
-                                                    . Preview and download existing files here.
+                                                    Certificates, testimonials, and proof of service for this crew member.
                                                 </p>
                                             </div>
                                             <Button variant="outline" className="rounded-xl" asChild>
@@ -7025,13 +7072,9 @@ export default function CrewPage() {
 
                                         {/* Crew details status: show only when complete */}
                                         {isCrewDetailsComplete ? (
-                                            <Alert className="border-green-500/50 bg-green-50 dark:bg-green-950/20">
-                                                <CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400" />
-                                                <AlertTitle className="text-green-900 dark:text-green-100">Using vessel crew details</AlertTitle>
-                                                <AlertDescription className="text-green-800 dark:text-green-200">
-                                                    Crew details for this member are complete. These details are used when you generate AMSA, MCA, Nav Watch, and other documents.
-                                                </AlertDescription>
-                                            </Alert>
+                                            <p className="text-sm text-muted-foreground">
+                                                Official details are complete and will be used on generated documents.
+                                            </p>
                                         ) : null}
 
                                         {(currentUserProfile?.role === 'vessel' || currentUserProfile?.role === 'admin') &&
@@ -7189,12 +7232,12 @@ export default function CrewPage() {
                                                     </div>
                                                 ) : (
                                                     <>
-                                                        {effectiveMember?.accessRequest?.status !== 'approved' ? (
+                                                        {!vesselHasCrewDataAccess(effectiveMember) ? (
                                                             <Alert className="border-amber-500/40 bg-amber-50/80 dark:bg-amber-950/25">
                                                                 <AlertTriangle className="h-4 w-4" />
-                                                                <AlertTitle>Sea time access not approved</AlertTitle>
+                                                                <AlertTitle>Crew stay not approved</AlertTitle>
                                                                 <AlertDescription>
-                                                                    Official crew testimonials from shared logs appear here once this crew member has approved sea time sharing. Testimonials you create here are already verified documented sea service and count toward career tracking.
+                                                                    Official crew testimonials from this vessel’s stay appear here once you approve this crew member. Testimonials you create here are already verified documented sea service and count toward career tracking.
                                                                 </AlertDescription>
                                                             </Alert>
                                                         ) : null}
@@ -7642,7 +7685,7 @@ export default function CrewPage() {
                                             )}
 
                                             {/* Testimonials (all) - only when crew has given permission */}
-                                            {effectiveMember?.accessRequest?.status === 'approved' && effectivePeriodFiltered.testimonials.length > 0 && (
+                                            {vesselHasCrewDataAccess(effectiveMember) && effectivePeriodFiltered.testimonials.length > 0 && (
                                                 <div className="space-y-4 mb-6">
                                                     <div className="flex items-center justify-between">
                                                         <h4 className="font-semibold">Testimonials</h4>
@@ -7940,7 +7983,7 @@ export default function CrewPage() {
                                                 </div>
                                             ) : (() => {
                                                 const hasVesselGenerated = effectivePeriodFiltered.vesselGeneratedTestimonials.length > 0;
-                                                const hasTestimonials = effectiveMember?.accessRequest?.status === 'approved' && effectivePeriodFiltered.testimonials.length > 0;
+                                                const hasTestimonials = vesselHasCrewDataAccess(effectiveMember) && effectivePeriodFiltered.testimonials.length > 0;
                                                 const hasProofOfService = effectivePeriodFiltered.proofOfServiceEntries.length > 0;
                                                 const hasAnyDocuments = hasVesselGenerated || hasTestimonials || hasProofOfService;
                                                 return !hasAnyDocuments ? (
@@ -8645,8 +8688,8 @@ export default function CrewPage() {
                 title="Crew"
                 description={
                     currentUserProfile?.activeVesselId
-                            ? currentUserProfile?.role === 'vessel' && crewLimit !== Infinity
-                                ? `Active assignments on your vessel · plan allows up to ${crewLimit} crew`
+                            ? currentUserProfile?.role === 'vessel'
+                                ? 'Approve new joins, then open a crew member for their records.'
                                 : 'View and manage crew with active assignments on your vessel.'
                             : 'No active vessel found. Select an active vessel to view crew.'
                 }
@@ -8997,64 +9040,15 @@ export default function CrewPage() {
             />
             )}
 
-            {currentUserProfile?.role === 'vessel' && currentUserProfile.activeVesselId ? (
-                <VesselCrewSeatPanel
-                    vesselId={currentUserProfile.activeVesselId}
-                    profile={currentUserProfile}
-                />
+            {currentUserProfile?.role === 'vessel' && !isLoading && crewMembers.length > 0 ? (
+                <p className="text-sm text-muted-foreground">
+                    {totalCrew} active
+                    {' · '}
+                    {totalOnboard} onboard
+                    {pastCrewMembers.length > 0 ? ` · ${pastCrewMembers.length} past` : ''}
+                    {crewLimit !== Infinity ? ` · plan limit ${crewLimit}` : ''}
+                </p>
             ) : null}
-
-            {/* Summary for vessel managers */}
-            {currentUserProfile?.role === 'vessel' && !isLoading && crewMembers.length > 0 && (
-                <div className="grid gap-3 sm:grid-cols-3">
-                    {[
-                        {
-                            label: 'Total crew',
-                            value: totalCrew,
-                            hint: crewLimit !== Infinity ? `Limit ${crewLimit}` : 'Active assignments',
-                            tone: 'default' as const,
-                        },
-                        {
-                            label: 'Onboard',
-                            value: totalOnboard,
-                            hint: 'Currently on the vessel',
-                            tone: 'emerald' as const,
-                        },
-                        {
-                            label: 'Past members',
-                            value: pastCrewMembers.length,
-                            hint: 'Ended assignments',
-                            tone: 'amber' as const,
-                        },
-                    ].map((tile) => (
-                        <div
-                            key={tile.label}
-                            className="overflow-hidden rounded-md border border-border bg-background"
-                        >
-                            <div className="border-b border-border bg-muted/40 px-3 py-2">
-                                <span className="text-[11px] font-medium text-muted-foreground">
-                                    {tile.label}
-                                </span>
-                            </div>
-                            <div className="px-3 py-3">
-                                <div
-                                    className={cn(
-                                        'font-mono text-2xl font-medium tabular-nums tracking-tight',
-                                        tile.tone === 'emerald' && 'text-emerald-600',
-                                        tile.tone === 'amber' && 'text-amber-600',
-                                        tile.tone === 'default' && 'text-foreground',
-                                    )}
-                                >
-                                    {tile.value}
-                                </div>
-                                <p className="mt-1 text-[11px] text-muted-foreground">
-                                    {tile.hint}
-                                </p>
-                            </div>
-                        </div>
-                    ))}
-                </div>
-            )}
 
             {/* Tier Limit Warning */}
             {currentUserProfile?.role === 'vessel' && crewLimit !== Infinity && orderedCrewMembers.length > crewLimit && (
@@ -9209,10 +9203,40 @@ export default function CrewPage() {
                         </DndContext>
                     </div>
                 </div>
+            ) : currentUserProfile?.role === 'vessel' ? (
+            <DashboardPanel
+                title="Active crew"
+                description="Open an approved crew member to see their records"
+                flush
+            >
+                <ActiveCrewList
+                    members={filteredCrewMembers}
+                    loading={isLoading}
+                    seatsKnown={seatsKnown}
+                    joinApprovedIds={joinApprovedIds}
+                    approvingId={approvingSeatId}
+                    togglingOnboardIds={togglingOnboardIds}
+                    emptyLabel={
+                        currentUserProfile?.activeVesselId
+                            ? 'No active crew members on this vessel.'
+                            : 'No active vessel found. Select an active vessel to view crew members.'
+                    }
+                    onApprove={(userId) => void handleApproveCrewJoin(userId)}
+                    onOpen={(member) => handleSelectCrewMember(member.profile.id, member.assignment.id)}
+                    onToggleOnboard={(member) => {
+                        const full = crewMembers.find(
+                            (item) =>
+                                item.profile.id === member.profile.id &&
+                                item.assignment.id === member.assignment.id,
+                        );
+                        if (full) void handleToggleOnboard(full);
+                    }}
+                />
+            </DashboardPanel>
             ) : (
             <DashboardPanel
                 title="Active crew"
-                description="Drag to reorder · click a row for details"
+                description="Click a row for details"
             >
                     <div className="-mx-4 -mb-4 overflow-x-auto sm:-mx-5 sm:-mb-4">
                         <DndContext
@@ -9224,31 +9248,16 @@ export default function CrewPage() {
                         <Table>
                         <TableHeader>
                             <TableRow className="hover:bg-transparent">
-                                {currentUserProfile?.role === 'vessel' && (
-                                    <TableHead className="h-8 w-8 px-1.5" />
-                                )}
                                 <TableHead className="h-8 px-2 text-xs font-medium">Member</TableHead>
                                 <TableHead className="h-8 px-2 text-xs font-medium">Position</TableHead>
-                                <>
-                                        <TableHead className="h-8 px-2 text-xs font-medium">Onboard</TableHead>
-                                        <TableHead className="h-8 px-2 text-xs font-medium">Time on board</TableHead>
-                                        <TableHead className="h-8 px-2 text-xs font-medium">Sea service</TableHead>
-                                        <TableHead className="h-8 px-2 text-xs font-medium">Access</TableHead>
-                                    </>
                                 <TableHead className="h-8 w-10 px-1" />
                             </TableRow>
                         </TableHeader>
                         <TableBody>
                             {isLoading ? (
                                 <TableRow>
-                                    <TableCell colSpan={currentUserProfile?.role === 'vessel' ? 8 : 4} className="h-24 text-center">
+                                    <TableCell colSpan={4} className="h-24 text-center">
                                         <Loader2 className="mx-auto h-8 w-8 animate-spin text-primary" />
-                                    </TableCell>
-                                </TableRow>
-                            ) : !currentUserProfile?.activeVesselId ? (
-                                <TableRow>
-                                    <TableCell colSpan={currentUserProfile?.role === 'vessel' ? 8 : 4} className="h-24 text-center text-muted-foreground">
-                                        No active vessel found. Please select an active vessel to view crew members.
                                     </TableCell>
                                 </TableRow>
                             ) : filteredCrewMembers && filteredCrewMembers.length > 0 ? (
@@ -9257,8 +9266,8 @@ export default function CrewPage() {
                                         strategy={verticalListSortingStrategy}
                                     >
                                         {filteredCrewMembers.map((member, index) => (
-                                        <React.Fragment key={member.assignment.id || member.profile.id}>
                                             <SortableRow
+                                                key={member.assignment.id || member.profile.id}
                                                 member={member}
                                                 index={index}
                                                 currentUserProfile={currentUserProfile}
@@ -9267,27 +9276,16 @@ export default function CrewPage() {
                                                 requestingAccess={requestingAccess}
                                                 loadingSeaTime={loadingSeaTime}
                                                 rotation={effectiveRotationFor(member.profile.id)}
-                                                isTogglingOnboard={togglingOnboardIds.has(member.assignment.id)}
-                                                onToggleOnboard={
-                                                    currentUserProfile?.role === 'vessel'
-                                                        ? handleToggleOnboard
-                                                        : undefined
-                                                }
                                                 onToggleRowExpansion={toggleRowExpansion}
                                                 onRequestAccess={handleRequestAccess}
                                                 onOpenLeavePeriodsDialog={(member) => handleSelectCrewMember(member.profile.id, member.assignment.id)}
-                                                onEditStartDate={currentUserProfile?.role === 'vessel' ? openEditStartDate : undefined}
-                                                onSetEndDate={currentUserProfile?.role === 'vessel' ? openSetEndDate : undefined}
                                             />
-                                        </React.Fragment>
-                                    ))}
+                                        ))}
                                     </SortableContext>
                             ) : (
                                 <TableRow>
-                                    <TableCell colSpan={currentUserProfile?.role === 'vessel' ? 8 : 4} className="h-24 text-center">
-                                        {currentUserProfile?.activeVesselId 
-                                                ? 'No active crew members on this vessel.'
-                                                : "No users found."}
+                                    <TableCell colSpan={4} className="h-24 text-center">
+                                        No users found.
                                     </TableCell>
                                 </TableRow>
                             )}

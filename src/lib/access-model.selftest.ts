@@ -143,12 +143,20 @@ assert(
   'Plus-covered Crew Free gets the paid app navigation',
 );
 assert(
+  !isCrewLimitedNavigationRestricted(
+    { role: 'crew', subscription_tier: 'free' },
+    'premium',
+    { assignedVesselId: 'vessel-1', managerTier: 'vessel_standard' },
+  ),
+  'Approved Standard coverage gets the same paid app navigation',
+);
+assert(
   getEffectiveCrewFeatureTier(
     { role: 'crew', subscription_tier: 'free' },
     null,
     { assignedVesselId: 'vessel-1', managerTier: 'vessel_standard' },
   ) === 'crew_limited',
-  'Standard-covered Crew Free uses the vessel-managed tier',
+  'Standard-covered Crew Free stays limited until the vessel approves the seat',
 );
 assert(
   hasCrewPremiumPlusFeatures(
@@ -159,7 +167,7 @@ assert(
 );
 assert(
   !hasCrewPremiumPlusFeatures({ ...active, role: 'crew', subscription_tier: 'crew_limited' }),
-  'Standard-covered crew_limited cannot use paid app features',
+  'Unapproved Standard-covered crew_limited cannot use paid app features',
 );
 assert(
   hasCrewPremiumPlusFeatures({ ...active, role: 'crew', subscription_tier: 'premium' }),
@@ -175,9 +183,9 @@ assert(
 assert(
   getEffectiveCrewFeatureTier(
     { role: 'crew', subscription_tier: 'crew_limited' },
-    null,
-  ) === 'crew_limited',
-  'Standard coverage stays limited',
+    'premium',
+  ) === 'premium',
+  'Approved Standard coverage grants the same paid app as Crew Paid',
 );
 
 assert(
@@ -210,23 +218,23 @@ assert(
 );
 assert(
   !hasAisHistoryImportTier({ ...active, role: 'crew', subscription_tier: 'crew_limited' }),
-  'Standard-covered crew cannot import AIS history',
+  'Unapproved Standard-covered crew cannot import AIS history',
 );
 assert(
   hasAisHistoryImportTier(
     { ...active, role: 'crew', subscription_tier: 'crew_limited' },
     'premium',
   ),
-  'Plus-covered crew can import AIS history',
+  'Approved vessel coverage grants the same personal AIS history as Crew Paid',
 );
 
 const plus14 = vesselMonthlyBreakdown('vessel_plus', 14);
-assert(plus14?.totalGbp === Math.round((89.99 + 14 * 4.99) * 100) / 100, 'Plus 14 crew billed base + 14 seats');
+assert(plus14?.totalGbp === Math.round((79.99 + 14 * 4.99) * 100) / 100, 'Plus 14 crew billed base + 14 seats');
 const std10 = vesselMonthlyBreakdown('vessel_standard', 10);
-assert(std10?.totalGbp === Math.round((39.99 + 10 * 2.99) * 100) / 100, 'Standard 10 crew billed base + 10 seats');
+assert(std10?.totalGbp === Math.round((29.99 + 10 * 2.99) * 100) / 100, 'Standard 10 crew billed base + 10 seats');
 
 assert(shouldIncludePlusPremiumOnNewAssignment('vessel_plus'), 'Plus covers every seat');
-assert(!shouldIncludePlusPremiumOnNewAssignment('vessel_standard'), 'Standard does not grant paid app');
+assert(!shouldIncludePlusPremiumOnNewAssignment('vessel_standard'), 'Standard still waits for seat approval before paid app inclusion');
 assert(!VESSEL_PLANS_THAT_PAUSE_CREW_BILLING.has('vessel_standard'), 'Standard does not pause own plans');
 assert(VESSEL_PLANS_THAT_PAUSE_CREW_BILLING.has('vessel_plus'), 'Plus pause path exists');
 assert(VESSEL_PLANS_THAT_PAUSE_CREW_BILLING.has('vessel_basic'), 'Legacy Vessel Premium pauses like Plus');
@@ -254,12 +262,19 @@ assert(
   'Legacy Vessel Premium seat approval grants paid app features',
 );
 assert(
-  !assignmentGrantsPlusCrewFeatures({
+  assignmentGrantsPlusCrewFeatures({
     managerTier: 'vessel_standard',
     managerActive: true,
     seatBillingApproved: true,
   }),
-  'Standard seat approval does not grant paid app features',
+  'Standard seat approval grants the same paid app features',
+);
+assert(
+  !assignmentGrantsPlusCrewFeatures({
+    managerTier: 'vessel_standard',
+    managerActive: true,
+  }),
+  'Standard assignment alone does not grant paid app features',
 );
 
 console.log('access-model.selftest: all scenarios passed');

@@ -13,6 +13,7 @@ import {
   type CrewVesselFeatureBoost,
   type CrewVesselFeatureBoostState,
 } from '@/lib/crew-vessel-feature-boost';
+import { coverageApprovalCoversStay } from '@/lib/vessel-stay-approval';
 
 type ManagerRow = {
   id: string;
@@ -82,6 +83,7 @@ async function bestBoostFromAssignments(
     grandfather_crew_boost?: boolean | null;
     plus_premium_included?: boolean | null;
     seat_billing_approved?: boolean | null;
+    created_at?: string | null;
   }>,
   crewUserId: string,
 ): Promise<CrewVesselFeatureBoostState> {
@@ -95,7 +97,7 @@ async function bestBoostFromAssignments(
   const [{ data: coverageRows }, { data: crewRow }] = await Promise.all([
     supabaseAdmin
       .from('vessel_plan_coverage_requests')
-      .select('vessel_id, status')
+      .select('vessel_id, status, reviewed_at, updated_at, created_at')
       .eq('crew_user_id', crewUserId)
       .eq('status', 'approved')
       .in('vessel_id', vesselIds),
@@ -105,8 +107,8 @@ async function bestBoostFromAssignments(
       .eq('id', crewUserId)
       .maybeSingle(),
   ]);
-  const approvedCoverage = new Set(
-    (coverageRows || []).map((row) => row.vessel_id as string),
+  const coverageByVessel = new Map(
+    (coverageRows || []).map((row) => [row.vessel_id as string, row]),
   );
   const pausedVesselId =
     (crewRow?.personal_plan_paused_for_vessel_id as string | null) ?? null;
@@ -123,13 +125,20 @@ async function bestBoostFromAssignments(
       bestManagerTier = manager?.subscription_tier ?? null;
     }
 
+    const coverage = coverageByVessel.get(vesselId);
     const plusApproved = assignmentGrantsPlusCrewFeatures({
       managerTier: manager?.subscription_tier,
       managerActive: !!manager && hasActiveSubscription(manager),
       grandfatherCrewBoost: Boolean(assignment.grandfather_crew_boost),
       plusPremiumIncluded: Boolean(assignment.plus_premium_included),
       seatBillingApproved: Boolean(assignment.seat_billing_approved),
-      coverageApproved: approvedCoverage.has(vesselId),
+      coverageApproved: coverageApprovalCoversStay({
+        status: coverage?.status,
+        reviewedAt: coverage?.reviewed_at,
+        updatedAt: coverage?.updated_at,
+        createdAt: coverage?.created_at,
+        stayCreatedAt: assignment.created_at,
+      }),
       pausedForVessel: pausedVesselId === vesselId,
     });
     const managerBoost = managerGrantsCrewFeatureBoost(manager);
@@ -170,7 +179,7 @@ export async function resolveCrewVesselFeatureBoostForUser(
 ): Promise<CrewVesselFeatureBoostState> {
   const { data: assignments, error } = await supabaseAdmin
     .from('vessel_assignments')
-    .select('vessel_id, plus_premium_included, grandfather_crew_boost, seat_billing_approved')
+    .select('vessel_id, plus_premium_included, grandfather_crew_boost, seat_billing_approved, created_at')
     .eq('user_id', userId)
     .is('end_date', null);
 
@@ -190,6 +199,7 @@ export async function resolveCrewVesselFeatureBoostForUser(
       grandfather_crew_boost: Boolean(a.grandfather_crew_boost),
       plus_premium_included: Boolean(a.plus_premium_included),
       seat_billing_approved: Boolean(a.seat_billing_approved),
+      created_at: (a.created_at as string | null) ?? null,
     })),
     userId,
   );

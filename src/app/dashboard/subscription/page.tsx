@@ -55,7 +55,7 @@ import {
   catalogMonthlyPriceLabel,
   overlayCatalogAndStripePrice,
 } from '@/lib/subscription-tier-pricing';
-import { CREW_FREE_PLAN } from '@/lib/crew-plans';
+import { CREW_FREE_PLAN, CREW_PAID_PLAN } from '@/lib/crew-plans';
 import {
   VESSEL_PLAN_CARDS,
   vesselCheckoutFieldsFromCard,
@@ -143,18 +143,8 @@ const crewPlanTemplates: Omit<Plan, 'priceId'>[] = [
     catalogKey: 'premium',
     price: catalogMonthlyPriceLabel('premium'),
     priceSuffix: '/ month',
-    description: 'All app features for crew without a paying vessel.',
-    features: [
-      'Everything in Crew Free',
-      'Personal AIS history and live tracking',
-      'Passage logbook',
-      'Bridge watch log',
-      'MCA forms and document generation',
-      'Visa tracker',
-      'Certificate expiry',
-      'Advanced analytics',
-      'Multi-format exports',
-    ],
+    description: CREW_PAID_PLAN.description,
+    features: [...CREW_PAID_PLAN.features],
     highlighted: true,
     icon: SeaJourneyPlusIcon,
     color: 'purple',

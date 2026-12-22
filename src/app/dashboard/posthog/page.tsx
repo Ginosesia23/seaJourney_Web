@@ -31,6 +31,7 @@ import type {
   PostHogAnalytics,
   PostHogExceptionEvent,
   PostHogRange,
+  PostHogTestingFilter,
 } from '@/lib/posthog';
 import { PostHogUsageMap } from '@/components/dashboard/posthog-usage-map';
 import {
@@ -239,6 +240,7 @@ export default function PostHogAnalyticsPage() {
   }, [userProfileRaw]);
 
   const [range, setRange] = useState<PostHogRange>('30d');
+  const [testingFilter, setTestingFilter] = useState<PostHogTestingFilter>('hide');
   const [data, setData] = useState<PostHogAnalytics | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -272,12 +274,15 @@ export default function PostHogAnalyticsPage() {
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      const res = await fetch(`/api/admin/posthog?range=${range}`, {
-        headers: session?.access_token
-          ? { Authorization: `Bearer ${session.access_token}` }
-          : {},
-        cache: 'no-store',
-      });
+      const res = await fetch(
+        `/api/admin/posthog?range=${range}&testing=${testingFilter}`,
+        {
+          headers: session?.access_token
+            ? { Authorization: `Bearer ${session.access_token}` }
+            : {},
+          cache: 'no-store',
+        },
+      );
       const body = await res.json().catch(() => ({}));
       if (res.status === 503 || body.configured === false) {
         setConfigured(false);
@@ -298,7 +303,7 @@ export default function PostHogAnalyticsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [isAdmin, user, supabase, range]);
+  }, [isAdmin, user, supabase, range, testingFilter]);
 
   const loadAisMap = useCallback(async () => {
     if (!isAdmin || !user) return;
@@ -469,10 +474,14 @@ export default function PostHogAnalyticsPage() {
           <p className="max-w-2xl text-sm text-muted-foreground">
             Live product analytics matched to SeaJourney accounts when identify
             succeeds. Product actions cover auth, logging, records, upgrades, and
-            support. Admins are excluded from capture.
+            support. Admins are never captured. Testing accounts are hidden by
+            default so totals reflect real customers.
+            {data?.testingAccountCount
+              ? ` ${formatInt(data.testingAccountCount)} testing account${data.testingAccountCount === 1 ? '' : 's'} on file.`
+              : ''}
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {!showingAis && data?.generatedAt ? (
             <div className="hidden items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground sm:flex">
               Updated{' '}
@@ -481,6 +490,26 @@ export default function PostHogAnalyticsPage() {
               </span>
             </div>
           ) : null}
+          <Select
+            disabled={showingAis}
+            value={testingFilter}
+            onValueChange={(v) => setTestingFilter(v as PostHogTestingFilter)}
+          >
+            <SelectTrigger className="h-8 w-[150px] rounded-md border-border text-xs">
+              <SelectValue placeholder="Testing" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="hide" className="text-xs">
+                Hide testing
+              </SelectItem>
+              <SelectItem value="all" className="text-xs">
+                Include testing
+              </SelectItem>
+              <SelectItem value="only" className="text-xs">
+                Testing only
+              </SelectItem>
+            </SelectContent>
+          </Select>
           <Select
             disabled={showingAis}
             value={range}

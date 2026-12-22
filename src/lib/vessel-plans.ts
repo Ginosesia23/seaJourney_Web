@@ -20,13 +20,13 @@ export const LEGACY_VESSEL_TIERS = [
 
 export const VESSEL_PLAN_PRICING = {
   vessel_standard: {
-    monthlyGbp: 39.99,
-    annualGbp: 399,
+    monthlyGbp: 29.99,
+    annualGbp: 299.99,
     seatMonthlyGbp: 2.99,
   },
   vessel_plus: {
-    monthlyGbp: 89.99,
-    annualGbp: 899,
+    monthlyGbp: 79.99,
+    annualGbp: 799.99,
     seatMonthlyGbp: 4.99,
   },
 } as const;
@@ -116,19 +116,19 @@ export function vesselMonthlyBreakdown(
 }
 
 export const VESSEL_STANDARD_FEATURES: string[] = [
-  'All vessel features, limited app for crew',
+  'Vessel dashboard, daily log, and calendar',
   'Live AIS tracking and automatic vessel state',
   'Crew management, assignments, and onboard tracker',
-  'Watch schedules, passage logbook, and tracks map',
-  'Testimonial approvals, documents, and AI form builder',
+  'Passage logbook and tracks map',
+  'Leave planner',
+  'Testimonial approvals and vessel document generator',
+  'Same crew app for every covered crew member',
   'Single vessel admin role',
 ];
 
 export const VESSEL_PLUS_EXTRA_FEATURES: string[] = [
-  'All vessel features including multiple roles',
-  'All app features free for every crew member',
-  'Captain, officer, engineer, and manager logins',
-  'AIS history import included after first payment',
+  'AIS history import after the first payment',
+  'Vessel team roles for captain, officer, engineer, and manager',
 ];
 
 export const VESSEL_PLAN_CARDS: VesselPlanCard[] = [
@@ -143,7 +143,7 @@ export const VESSEL_PLAN_CARDS: VesselPlanCard[] = [
     priceLineMonthly: `+ ${gbp(VESSEL_PLAN_PRICING.vessel_standard.seatMonthlyGbp)} per crew member`,
     priceLineAnnual: `+ ${gbp(VESSEL_PLAN_PRICING.vessel_standard.seatMonthlyGbp)} per crew member / month`,
     description:
-      'All vessel features, with the limited app for covered crew.',
+      'All vessel features, with the same crew app for every covered crew member.',
     cta: 'Start 30-day free trial',
     features: VESSEL_STANDARD_FEATURES,
   },
@@ -158,7 +158,7 @@ export const VESSEL_PLAN_CARDS: VesselPlanCard[] = [
     priceLineMonthly: `+ ${gbp(VESSEL_PLAN_PRICING.vessel_plus.seatMonthlyGbp)} per crew member`,
     priceLineAnnual: `+ ${gbp(VESSEL_PLAN_PRICING.vessel_plus.seatMonthlyGbp)} per crew member / month`,
     description:
-      'All vessel features including multiple roles, with all app features free for every crew member.',
+      'Everything in SeaJourney Standard, plus AIS history import and vessel team roles.',
     cta: 'Start 30-day free trial',
     recommended: true,
     everythingInStandardPlus: true,

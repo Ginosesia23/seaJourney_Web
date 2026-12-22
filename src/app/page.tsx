@@ -88,7 +88,7 @@ import { cn } from '@/lib/utils';
 import { WkPageHeader } from '@/components/wk/wk-page-shell';
 import { overlayCatalogAndStripePrice } from '@/lib/subscription-tier-pricing';
 import { getStripeProducts, type StripeProduct } from '@/app/actions';
-import { CREW_FREE_PLAN } from '@/lib/crew-plans';
+import { CREW_FREE_PLAN, CREW_PAID_PLAN } from '@/lib/crew-plans';
 import {
   VESSEL_PLAN_CARDS,
   VESSEL_PLANS_HEADLINE,
@@ -5601,18 +5601,8 @@ const crewPlans: PlanSummary[] = [
     priceLine: 'Individual subscription',
     price: '£6.99',
     suffix: '/ month',
-    tagline: 'All app features for crew without a paying vessel.',
-    features: [
-      'Everything in Crew Free',
-      'Personal AIS history and live tracking',
-      'Passage logbook',
-      'Bridge watch log',
-      'MCA forms and document generation',
-      'Visa tracker',
-      'Certificate expiry',
-      'Advanced analytics',
-      'Multi-format exports',
-    ],
+    tagline: CREW_PAID_PLAN.description,
+    features: [...CREW_PAID_PLAN.features],
     accent: '#8b5cf6',
     icon: SeaJourneyPlusIcon,
     highlight: true,
@@ -5653,7 +5643,7 @@ const freeAppTier: PlanSummary = {
 function CrewVesselInvite() {
   const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
   const [manualText, setManualText] = useState('');
-  const message = 'Hi Captain, could we try SeaJourney Plus on board? It would let us track sea time across the crew, manage passage logs and sign testimonials in one place. The vessel plan also covers full app access for the crew.';
+  const message = 'Hi Captain, could we try SeaJourney on board? It would let us track sea time across the crew, manage passage logs and sign testimonials in one place. The vessel plan also covers the same crew app for everyone on board.';
 
   async function copyMessage() {
     const text = message + ' ' + new URL('/for-vessels', window.location.origin).href;
@@ -5675,10 +5665,10 @@ function CrewVesselInvite() {
             Could your vessel cover your membership?
           </h2>
           <p className="mt-4 leading-relaxed text-[color:var(--wk-text-soft)]">
-            Ask your captain or vessel manager about <strong>SeaJourney Plus</strong>. When your vessel covers your crew seat, you get the full app at no cost to you while you’re assigned to that vessel.
+            Ask your captain or vessel manager about a SeaJourney vessel plan. When your vessel covers your crew seat, you get the same crew app at no cost to you while you’re assigned to that vessel.
           </p>
           <p className="mt-3 text-sm text-[color:var(--wk-text-muted)]">
-            SeaJourney Standard includes limited crew access.
+            Crew stay limited only when they are not covered by a vessel plan or Crew Paid.
           </p>
           <Link href="/for-vessels" className="mt-5 inline-flex items-center gap-2 font-semibold text-[color:var(--wk-accent)] hover:underline">
             Compare vessel plans <ArrowRight aria-hidden className="h-4 w-4" />
@@ -5832,7 +5822,7 @@ function Membership() {
           </div>
         </div>
 
-        <div className="mx-auto mt-12 grid max-w-4xl items-stretch gap-8 md:grid-cols-2">
+        <div className="mx-auto mt-10 grid max-w-4xl items-stretch gap-5 md:grid-cols-2">
           {plans.map((p, i) => (
             <motion.div
               key={p.name}
@@ -5841,16 +5831,15 @@ function Membership() {
               viewport={{ once: true, margin: '-40px' }}
               transition={{ duration: 0.4, delay: i * 0.06 }}
               className={cn(
-                'group relative flex flex-col rounded-2xl border shadow-lg backdrop-blur-xl transition-shadow duration-300 hover:shadow-xl',
+                'group relative flex h-full flex-col rounded-2xl border shadow-lg backdrop-blur-xl transition-shadow duration-300 hover:shadow-xl',
                 p.highlight
                   ? 'border-purple-500/50 bg-[var(--wk-plan-plus)] shadow-purple-500/15 ring-2 ring-purple-500/30 hover:shadow-purple-500/30'
                   : 'border-blue-500/30 bg-[var(--wk-plan-base)] shadow-blue-500/10 ring-1 ring-blue-500/20 hover:shadow-blue-500/25',
               )}
-              whileHover={{ scale: 1.05 }}
             >
-              <div className={cn('p-6', tab === 'vessel' && 'flex-grow')}>
-                <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
-                  <div className="flex min-w-0 items-center gap-4">
+              <div className="p-5">
+                <div className="mb-3 flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
                     <PlanCardLogo
                       icon={p.icon}
                       tone={
@@ -5860,31 +5849,33 @@ function Membership() {
                             ? 'plus'
                             : 'standard'
                       }
+                      className="h-11 w-11 rounded-xl"
+                      iconClassName="h-6 w-6"
                     />
-                    <div>
-                      <h3 className="font-headline text-2xl font-semibold leading-tight">{p.name}</h3>
-                      <p className="mt-1 text-sm text-[color:var(--wk-text-muted)]">{p.subtitle}</p>
+                    <div className="min-w-0">
+                      <h3 className="font-headline text-lg font-semibold leading-tight">{p.name}</h3>
+                      <p className="mt-0.5 text-xs text-[color:var(--wk-text-muted)]">{p.subtitle}</p>
                     </div>
                   </div>
-                  <div className="ml-auto text-right">
-                    <p className="text-2xl font-bold tracking-tight">{p.price}</p>
-                    <p className="text-sm font-semibold text-[color:var(--wk-text-muted)]">{p.suffix}</p>
+                  <div className="shrink-0 text-right">
+                    <p className="text-xl font-bold tracking-tight">{p.price}</p>
+                    <p className="text-xs font-medium text-[color:var(--wk-text-muted)]">{p.suffix}</p>
                   </div>
                 </div>
-                <p className="text-sm font-medium text-[color:var(--wk-text-soft)]">{p.priceLine}</p>
-                <p className="mt-4 text-base text-[color:var(--wk-text-soft)]">{p.tagline}</p>
+                <p className="text-xs font-medium text-[color:var(--wk-text-soft)]">{p.priceLine}</p>
+                <p className="mt-2 text-sm leading-snug text-[color:var(--wk-text-soft)]">{p.tagline}</p>
               </div>
 
-              <ul className={cn('space-y-2.5 border-t border-[color:var(--wk-line)] px-6 py-5 text-sm', tab === 'crew' && 'flex-1')}>
+              <ul className="flex-1 space-y-2 border-t border-[color:var(--wk-line)] px-5 py-4 text-sm">
                 {p.everythingInStandardPlus ? (
-                  <li className="font-semibold" style={{ color: 'var(--wk-text)' }}>
+                  <li className="text-sm font-semibold" style={{ color: 'var(--wk-text)' }}>
                     Everything in Standard, plus:
                   </li>
                 ) : null}
                 {p.features.map((f) => (
-                  <li key={f} className="flex items-start gap-2.5">
+                  <li key={f} className="flex items-start gap-2">
                     <Check
-                      className="mt-0.5 h-4 w-4 shrink-0"
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
                       style={{ color: p.accent }}
                     />
                     <span className="leading-snug" style={{ color: 'var(--wk-text)' }}>
@@ -5894,17 +5885,17 @@ function Membership() {
                 ))}
               </ul>
 
-              <div className="p-6 pt-0">
+              <div className="px-5 pb-5">
                 {p === freeAppTier ? (
                   <CrewFreeStoreLinks
                     noteClassName="hidden"
-                    buttonClassName="h-12 px-1 text-base border-[color:var(--wk-line)] bg-[color:var(--wk-bg-subtle)] text-[color:var(--wk-text)] hover:opacity-90"
+                    buttonClassName="h-10 px-1 text-sm border-[color:var(--wk-line)] bg-[color:var(--wk-bg-subtle)] text-[color:var(--wk-text)] hover:opacity-90"
                   />
                 ) : (
                   <Link
                     href={membershipSignupHref(tab, p.name)}
                     className={cn(
-                      'inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl text-base font-semibold',
+                      'inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold',
                       p.highlight
                         ? 'bg-gradient-to-r from-purple-600 to-purple-500 text-white shadow-lg shadow-purple-500/30 hover:from-purple-700 hover:to-purple-600'
                         : 'border border-[color:var(--wk-line-strong)] bg-[var(--wk-bg-subtle)] hover:opacity-80',

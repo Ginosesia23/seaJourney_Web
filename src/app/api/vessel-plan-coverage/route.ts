@@ -6,6 +6,7 @@ import {
   ensurePendingVesselPlanCoverageRequest,
   listPendingCoverageForManager,
   listPendingCoverageForVessel,
+  resetStaleStayApprovals,
 } from '@/lib/vessel-plan-coverage';
 
 export const runtime = 'nodejs';
@@ -158,6 +159,8 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
+
+  await resetStaleStayApprovals(user.id, vesselId);
 
   const qualifies = await vesselRequiresPlanCoverageApproval(vesselId);
   if (!qualifies) {

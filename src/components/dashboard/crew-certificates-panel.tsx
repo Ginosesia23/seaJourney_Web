@@ -526,7 +526,7 @@ export function CrewCertificatesPanel({
           </h4>
         </div>
         <div className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
-          Request data access to view and manage certificates for {who}.
+          Approve this crew member onto the vessel to view and manage certificates for {who}.
         </div>
       </section>
     );

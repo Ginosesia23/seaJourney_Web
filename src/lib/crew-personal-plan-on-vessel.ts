@@ -23,9 +23,13 @@ import {
   closeCoverageIfCrewUnassigned,
   ensurePendingVesselPlanCoverageRequest,
   hasApprovedVesselPlanCoverage,
+  resetStaleStayApprovals,
 } from '@/lib/vessel-plan-coverage';
 import { VESSEL_PLANS_THAT_PAUSE_CREW_BILLING } from '@/lib/vessel-crew-plan-constants';
-import { syncVesselCoveredCrewAccess } from '@/lib/vessel-crew-access.server';
+import {
+  syncApprovedCrewVesselAccess,
+  syncVesselCoveredCrewAccess,
+} from '@/lib/vessel-crew-access.server';
 
 /** Vessel plans that cover assigned crew — personal billing should pause. */
 export { VESSEL_PLANS_THAT_PAUSE_CREW_BILLING };
@@ -266,6 +270,26 @@ async function closeEndedCoverageForUser(userId: string): Promise<void> {
   }
 }
 
+async function resetStaleStayApprovalsForUser(userId: string): Promise<void> {
+  const { data: assignments, error } = await supabaseAdmin
+    .from('vessel_assignments')
+    .select('vessel_id')
+    .eq('user_id', userId)
+    .is('end_date', null);
+  if (error) {
+    console.error('[crew-plan] Open assignment lookup failed', error);
+    return;
+  }
+  for (const row of assignments || []) {
+    if (!row.vessel_id) continue;
+    try {
+      await resetStaleStayApprovals(userId, row.vessel_id as string);
+    } catch (err) {
+      console.error('[crew-plan] Failed to reset stale stay approval', row.vessel_id, err);
+    }
+  }
+}
+
 async function resumePersonalPlan(user: UserPlanRow): Promise<void> {
   const resumeTier = user.personal_plan_paused_tier || 'free';
   const pausedSubId = user.personal_plan_paused_subscription_id;
@@ -340,6 +364,7 @@ export async function reconcileCrewPersonalPlanForUser(
   }
 
   const row = user as UserPlanRow;
+  await resetStaleStayApprovalsForUser(userId);
   await closeEndedCoverageForUser(userId);
   const covering = await coveringActiveAssignments(userId);
   const qualifying = covering.find((c) => c.coverageApproved) || covering[0] || null;
@@ -358,6 +383,16 @@ export async function reconcileCrewPersonalPlanForUser(
     await syncVesselCoveredCrewAccess(userId, [...new Set(coveredVesselIds)]);
   } catch (err) {
     console.error('[crew-plan] Failed to sync vessel data access', err);
+  }
+  try {
+    const activeVesselIds = [
+      ...new Set(covering.map((entry) => entry.vesselId).filter(Boolean)),
+    ];
+    for (const vesselId of activeVesselIds) {
+      await syncApprovedCrewVesselAccess(vesselId);
+    }
+  } catch (err) {
+    console.error('[crew-plan] Failed to sync approved crew data access', err);
   }
 
   // Open a pending request for every Pro/Fleet assignment that is not yet approved.

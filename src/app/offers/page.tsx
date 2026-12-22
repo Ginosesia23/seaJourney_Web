@@ -552,7 +552,7 @@ function OffersPageInner() {
               </motion.div>
             ) : null}
 
-              <div className={`mx-auto grid max-w-lg grid-cols-1 gap-8 lg:max-w-none ${showVesselPlans ? 'lg:grid-cols-2 max-w-4xl' : 'lg:grid-cols-2 max-w-4xl'}`}>
+              <div className={`mx-auto grid max-w-lg grid-cols-1 gap-5 lg:max-w-none ${showVesselPlans ? 'lg:grid-cols-2 max-w-4xl' : 'lg:grid-cols-2 max-w-4xl'}`}>
               {/* Free tier card - only show for crew plans */}
               {!showVesselPlans && (
               <motion.div
@@ -560,29 +560,30 @@ function OffersPageInner() {
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true }}
                 transition={{ duration: 0.5, delay: 0 }}
+                className="h-full"
               >
-                <Card className="flex flex-col rounded-2xl border border-blue-500/30 ring-1 ring-blue-500/20 dark:border-blue-500/30 dark:ring-blue-500/20 transition-all duration-300 hover:scale-105 bg-slate-50 dark:bg-[rgba(2,22,44,0.6)] shadow-lg shadow-blue-500/10 dark:shadow-blue-500/15 hover:shadow-xl hover:shadow-blue-500/20 dark:hover:shadow-blue-500/30 backdrop-blur-sm dark:backdrop-blur-[20px]">
-                  <CardHeader className="flex-grow pb-6">
-                    <div className="flex items-center gap-3 mb-4">
+                <Card className="flex h-full flex-col rounded-2xl border border-blue-500/30 ring-1 ring-blue-500/20 dark:border-blue-500/30 dark:ring-blue-500/20 transition-all duration-300 hover:scale-[1.02] bg-slate-50 dark:bg-[rgba(2,22,44,0.6)] shadow-lg shadow-blue-500/10 dark:shadow-blue-500/15 hover:shadow-xl hover:shadow-blue-500/20 dark:hover:shadow-blue-500/30 backdrop-blur-sm dark:backdrop-blur-[20px]">
+                  <CardHeader className="pb-4">
+                    <div className="flex items-center gap-3 mb-3">
                       <PlanCardLogo
                         icon={SeaJourneyCrewFreeIcon}
                         tone="free"
-                        className="h-[50px] w-[50px] rounded-xl"
-                        iconClassName="h-7 w-7"
+                        className="h-11 w-11 rounded-xl"
+                        iconClassName="h-6 w-6"
                       />
-                      <CardTitle className="font-headline text-2xl text-gray-900 dark:text-white">
+                      <CardTitle className="font-headline text-lg text-gray-900 dark:text-white">
                         {freeTier.name}
                       </CardTitle>
                     </div>
                     <div className="flex items-baseline gap-2 mb-2">
-                      <span className="text-5xl font-bold tracking-tight text-gray-900 dark:text-white">Free</span>
+                      <span className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white">Free</span>
                       </div>
-                    <CardDescription className="text-gray-600 dark:text-blue-100/80 text-base mt-4">
+                    <CardDescription className="text-gray-600 dark:text-blue-100/80 text-sm mt-2">
                       {freeTier.description}
                     </CardDescription>
                     </CardHeader>
-                  <CardContent className="border-t border-gray-200 dark:border-white/10 pt-6 pb-6">
-                    <ul className="space-y-4 text-sm">
+                  <CardContent className="flex-1 border-t border-gray-200 dark:border-white/10 pt-4 pb-4">
+                    <ul className="space-y-2 text-sm">
                       {freeTier.features.map((feature, idx) => (
                         <li key={idx} className="flex items-start gap-3">
                           <div className="mt-0.5 h-5 w-5 rounded-full flex items-center justify-center flex-shrink-0 bg-blue-100 dark:bg-blue-500/20">
@@ -597,7 +598,7 @@ function OffersPageInner() {
                       <CrewFreeStoreLinks
                         className="w-full"
                         noteClassName="text-gray-500 dark:text-white/60"
-                        buttonClassName="h-12 border-gray-300 bg-gray-100 text-gray-900 hover:bg-gray-200 dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+                        buttonClassName="h-10 border-gray-300 bg-gray-100 text-gray-900 hover:bg-gray-200 dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
                       />
                     </CardFooter>
                   </Card>
@@ -617,11 +618,11 @@ function OffersPageInner() {
                     whileInView={{ opacity: 1, y: 0 }}
                     viewport={{ once: true }}
                     transition={{ duration: 0.5, delay: (index + 1) * 0.1 }}
-                    className={isCurrent ? 'scale-105' : ''}
+                    className={`h-full ${isCurrent ? 'scale-[1.01]' : ''}`}
                   >
                         <Card
-                      className={`flex flex-col rounded-2xl border transition-all duration-300 ${
-                        isCurrent ? 'hover:scale-102' : 'hover:scale-105'
+                      className={`flex h-full flex-col rounded-2xl border transition-all duration-300 ${
+                        isCurrent ? 'hover:scale-[1.01]' : 'hover:scale-[1.02]'
                       } ${
                         isHighlighted || plan.color === 'purple'
                           ? 'border-purple-500/50 ring-2 ring-purple-500/30 dark:border-purple-500/50 dark:ring-purple-500/30'
@@ -642,9 +643,9 @@ function OffersPageInner() {
                           : 'shadow-lg shadow-orange-500/10 dark:shadow-orange-500/15 hover:shadow-xl hover:shadow-orange-500/20 dark:hover:shadow-orange-500/30'
                       } backdrop-blur-sm dark:backdrop-blur-[20px]`}
                     >
-                      <CardHeader className="flex-grow pb-6">
+                      <CardHeader className="pb-4">
                         {(isCurrent || plan.comingSoon || (!showVesselPlans && isHighlighted)) && (
-                          <div className="flex justify-between items-start mb-4">
+                          <div className="flex justify-between items-start mb-3">
                             {isCurrent && (
                               <div className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold border bg-green-100 dark:bg-green-500/20 border-green-300 dark:border-green-500/50 text-green-700 dark:text-green-400">
                                 <Check className="h-3.5 w-3.5" />
@@ -664,18 +665,20 @@ function OffersPageInner() {
                             )}
                           </div>
                         )}
-                        <div className="flex items-start justify-between gap-4 mb-5">
-                          <div className="flex min-w-0 items-center gap-4">
+                        <div className="flex items-start justify-between gap-3 mb-3">
+                          <div className="flex min-w-0 items-center gap-3">
                             <PlanCardLogo
                               icon={Icon}
                               tone={plan.color === 'purple' ? 'plus' : 'standard'}
+                              className="h-11 w-11 rounded-xl"
+                              iconClassName="h-6 w-6"
                             />
                             <div className="min-w-0">
-                              <CardTitle className="font-headline text-2xl leading-tight text-gray-900 dark:text-white">
+                              <CardTitle className="font-headline text-lg leading-tight text-gray-900 dark:text-white">
                                 {plan.name}
                               </CardTitle>
                               {showVesselPlans ? (
-                                <p className="mt-1 text-sm text-gray-500 dark:text-slate-400">
+                                <p className="mt-0.5 text-xs text-gray-500 dark:text-slate-400">
                                   {plan.color === 'purple' ? 'Full vessel suite' : 'Core vessel tools'}
                                 </p>
                               ) : null}
@@ -683,25 +686,25 @@ function OffersPageInner() {
                           </div>
                           {plan.priceLine ? (
                             <div className="shrink-0 text-right">
-                              <p className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white">
+                              <p className="text-xl font-bold tracking-tight text-gray-900 dark:text-white">
                                 {plan.price}
                               </p>
-                              <p className="text-sm font-semibold text-gray-600 dark:text-slate-400">
+                              <p className="text-xs font-medium text-gray-600 dark:text-slate-400">
                                 {plan.priceSuffix}
                               </p>
                             </div>
                           ) : null}
                         </div>
                         {plan.priceLine ? (
-                          <p className="text-sm font-medium text-gray-600 dark:text-slate-300 mb-2">
+                          <p className="text-xs font-medium text-gray-600 dark:text-slate-300 mb-2">
                             {plan.priceLine}
                           </p>
                         ) : (
                           <div className="flex items-baseline gap-2 mb-2">
-                            <span className="text-5xl font-bold tracking-tight text-gray-900 dark:text-white">
+                            <span className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white">
                               {plan.price}
                             </span>
-                            <span className="text-base font-semibold text-gray-600 dark:text-slate-400">
+                            <span className="text-sm font-medium text-gray-600 dark:text-slate-400">
                               {plan.priceSuffix}
                             </span>
                           </div>
@@ -710,16 +713,16 @@ function OffersPageInner() {
                           plan.priceId &&
                           !plan.comingSoon &&
                           !(hasActiveSub && user) && (
-                            <p className="text-sm font-medium text-emerald-700 dark:text-emerald-400 mb-1">
+                            <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400 mb-1">
                               {plan.trialLabel}
                             </p>
                           )}
-                        <CardDescription className="text-gray-600 dark:text-blue-100/80 text-base mt-4">
+                        <CardDescription className="text-gray-600 dark:text-blue-100/80 text-sm mt-2">
                           {plan.description}
                         </CardDescription>
                       </CardHeader>
-                      <CardContent className="border-t border-gray-200 dark:border-white/10 pt-5 pb-5">
-                        <ul className={`text-sm ${showVesselPlans ? 'space-y-2.5' : 'space-y-4'}`}>
+                      <CardContent className="flex-1 border-t border-gray-200 dark:border-white/10 pt-4 pb-4">
+                        <ul className="space-y-2 text-sm">
                           {plan.everythingInStandardPlus ? (
                             <li className="text-gray-800 dark:text-white/95 font-semibold">
                               Everything in Standard, plus:
@@ -750,7 +753,7 @@ function OffersPageInner() {
                         {isCurrent ? (
                             <Button
                             asChild
-                            className="w-full rounded-xl text-base font-semibold h-12 bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-700 text-white border-0 shadow-lg"
+                            className="w-full rounded-xl text-sm font-semibold h-10 bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-700 text-white border-0 shadow-lg"
                           >
                             <Link
                               href="/dashboard"
@@ -763,7 +766,7 @@ function OffersPageInner() {
                         ) : plan.comingSoon ? (
                           <Button
                             disabled
-                            className="w-full rounded-xl text-base font-semibold h-12 bg-gray-100 dark:bg-white/5 text-gray-400 dark:text-white/50 border border-gray-300 dark:border-white/10 cursor-not-allowed"
+                            className="w-full rounded-xl text-sm font-semibold h-10 bg-gray-100 dark:bg-white/5 text-gray-400 dark:text-white/50 border border-gray-300 dark:border-white/10 cursor-not-allowed"
                           >
                             <div className="flex items-center justify-center gap-2">
                               Available Later{' '}
@@ -777,7 +780,7 @@ function OffersPageInner() {
                               !plan.priceId ||
                               purchasingPlan === plan.name
                             }
-                            className={`w-full rounded-xl text-base font-semibold h-12 ${
+                            className={`w-full rounded-xl text-sm font-semibold h-10 ${
                               isHighlighted || plan.color === 'purple'
                                 ? 'bg-gradient-to-r from-purple-600 to-purple-500 hover:from-purple-700 hover:to-purple-600 text-white border-0 shadow-lg shadow-purple-500/30 disabled:opacity-50'
                                 : 'bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/20 text-gray-900 dark:text-white border border-gray-300 dark:border-white/20 disabled:opacity-50'

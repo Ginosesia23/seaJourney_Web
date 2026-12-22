@@ -2,13 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import {
-  ArrowRight,
   Award,
   CheckCircle2,
   Circle,
   Info,
   Loader2,
-  Sparkles,
   Target,
   UserRound,
 } from 'lucide-react';
@@ -618,42 +616,36 @@ function PositionStrip({
   crewLabel: string;
 }) {
   return (
-    <section className="flex flex-col gap-3 rounded-md border border-border bg-background px-3 py-3 sm:flex-row sm:items-center sm:gap-4 sm:px-4">
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted/60 text-muted-foreground">
-          <UserRound className="h-3.5 w-3.5" />
+    <section className="space-y-3 rounded-lg border border-border bg-background px-4 py-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted/60 text-muted-foreground">
+            <UserRound className="h-3.5 w-3.5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm text-muted-foreground">Current position</p>
+            <p className="text-sm font-medium text-foreground">{career.label}</p>
+          </div>
         </div>
-        <div className="min-w-0">
-          <p className="text-[11px] font-medium text-muted-foreground">
-            {crewLabel} is here
-          </p>
-          <p className="truncate text-sm font-medium">{career.label}</p>
-        </div>
-      </div>
-      <ArrowRight className="hidden h-3.5 w-3.5 shrink-0 text-muted-foreground sm:block" />
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-300">
-          <Target className="h-3.5 w-3.5" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-medium text-amber-700/80 dark:text-amber-300/80">
-            Working toward
-          </p>
-          <p className="truncate text-sm font-medium">
-            {nextMilestone?.label || 'Not mapped yet'}
-          </p>
-          {nextProgress ? (
-            <div className="mt-1.5 max-w-xs">
-              <Progress value={nextProgress.progress.percent} className="h-1" />
-            </div>
-          ) : null}
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-300">
+            <Target className="h-3.5 w-3.5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm text-muted-foreground">Working toward</p>
+            <p className="text-sm font-medium text-foreground">
+              {nextMilestone?.label || 'Not mapped yet'}
+            </p>
+            {nextProgress ? (
+              <div className="mt-2 max-w-xs">
+                <Progress value={nextProgress.progress.percent} className="h-1" />
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
       {career.summary ? (
-        <p className="flex max-w-sm items-start gap-1.5 text-xs text-muted-foreground sm:max-w-md">
-          <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-          <span className="line-clamp-2">{career.summary}</span>
-        </p>
+        <p className="text-sm leading-snug text-muted-foreground">{career.summary}</p>
       ) : null}
     </section>
   );

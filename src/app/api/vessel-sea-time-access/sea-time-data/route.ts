@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
+import { hasApprovedVesselCrewAccess } from '@/lib/vessel-crew-access.server';
 import { format } from 'date-fns';
 import { computeSeaTimeInDateRange } from '@/lib/sea-time-in-range';
 import type { StateLog } from '@/lib/types';
@@ -83,7 +84,15 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const { data: accessRequest, error: accessError } = await supabaseAdmin
+    const allowed = await hasApprovedVesselCrewAccess(vesselUserId, crewUserId);
+    if (!allowed) {
+      return NextResponse.json(
+        { error: 'Access not approved or request not found' },
+        { status: 403 }
+      );
+    }
+
+    const { data: accessRequest } = await supabaseAdmin
       .from('vessel_sea_time_access_requests')
       .select('id, status, vessel_id')
       .eq('vessel_user_id', vesselUserId)
@@ -91,22 +100,22 @@ export async function GET(req: NextRequest) {
       .eq('status', 'approved')
       .maybeSingle();
 
-    if (accessError) {
-      console.error('[VESSEL SEA TIME ACCESS] Error checking access:', accessError);
+    let vesselId = (accessRequest?.vessel_id as string | undefined) || vesselIdParam || '';
+    if (!vesselId) {
+      const { data: vessel } = await supabaseAdmin
+        .from('vessels')
+        .select('id')
+        .eq('vessel_manager_id', vesselUserId)
+        .limit(1)
+        .maybeSingle();
+      vesselId = (vessel?.id as string | undefined) || '';
+    }
+    if (!vesselId) {
       return NextResponse.json(
-        { error: 'Failed to verify access', details: accessError.message },
-        { status: 500 }
+        { error: 'Vessel not found for this access request' },
+        { status: 400 }
       );
     }
-
-    if (!accessRequest) {
-      return NextResponse.json(
-        { error: 'Access not approved or request not found' },
-        { status: 403 }
-      );
-    }
-
-    const vesselId = accessRequest.vessel_id as string;
     if (vesselIdParam && vesselIdParam !== vesselId) {
       return NextResponse.json(
         { error: 'Vessel does not match the approved sea time access request' },

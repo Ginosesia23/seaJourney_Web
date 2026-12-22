@@ -424,6 +424,10 @@ export async function POST(req: NextRequest) {
           notes: 'Auto-approved when vessel invited a team role account',
         });
         await reconcileCrewPersonalPlanForUser(userId);
+        const { ensureApprovedCrewVesselAccess } = await import(
+          '@/lib/vessel-crew-access.server'
+        );
+        await ensureApprovedCrewVesselAccess(userId, vesselId);
       } catch (coverageErr) {
         console.error('[INVITE VESSEL ROLE] Plan coverage auto-approve failed:', coverageErr);
       }

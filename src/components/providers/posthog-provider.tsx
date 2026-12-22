@@ -6,6 +6,7 @@ import posthog from 'posthog-js';
 import { useUser } from '@/supabase';
 import { useDoc } from '@/supabase/database';
 import type { UserProfile } from '@/lib/types';
+import { isTestingAccount } from '@/supabase/database/subscription-helpers';
 import { screenNameForPath, track } from '@/lib/analytics';
 
 const POSTHOG_KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
@@ -48,20 +49,22 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
   const { data: profile, isLoading: isProfileLoading } = useDoc<UserProfile>('users', user?.id);
 
   const isAdmin = profileRole(profile) === 'admin';
+  const isTesting = isTestingAccount(profile);
   const identifiedUserId = useRef<string | null>(null);
   // useDoc reports "not loading" for a render before the profile fetch
   // starts — wait for the signed-in user's own row before deciding.
   const identityReady =
     !isUserLoading &&
     (!user?.id || (!isProfileLoading && (profile as { id?: string } | null)?.id === user.id));
-  const shouldCapture = POSTHOG_ENABLED && identityReady && !isAdmin;
+  // Admins and testing/QA accounts stay out of customer analytics.
+  const shouldCapture = POSTHOG_ENABLED && identityReady && !isAdmin && !isTesting;
 
   useEffect(() => {
     if (!POSTHOG_ENABLED) return;
     initPostHog();
     if (!identityReady) return;
 
-    if (isAdmin) {
+    if (isAdmin || isTesting) {
       // No reset(): it mints a fresh anonymous distinct_id on every load.
       if (!posthog.has_opted_out_capturing()) posthog.opt_out_capturing();
       identifiedUserId.current = user?.id ?? null;
@@ -94,8 +97,9 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
       username: raw?.username || undefined,
       name: name || undefined,
       seaJourney_user_id: user.id,
+      is_testing: false,
     });
-  }, [identityReady, isAdmin, user?.id, user?.email, profile]);
+  }, [identityReady, isAdmin, isTesting, user?.id, user?.email, profile]);
 
   useEffect(() => {
     if (!shouldCapture || !pathname) return;

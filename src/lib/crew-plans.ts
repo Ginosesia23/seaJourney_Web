@@ -11,6 +11,7 @@ export const CREW_FREE_FEATURES: string[] = [
   'Manual sea-time logging and calendar',
   'Up to 3 vessels',
   'Crew records and online testimonial storage',
+  'Web dashboard only when covered by a vessel plan',
 ];
 
 export const CREW_LIMITED_FEATURES: string[] = [
@@ -22,15 +23,14 @@ export const CREW_LIMITED_FEATURES: string[] = [
 ];
 
 export const CREW_PAID_FEATURES: string[] = [
-  'Everything in Crew Free',
-  'Personal AIS history and live tracking',
-  'Passage logbook',
+  'Same app as crew covered by a vessel plan',
+  'Web dashboard, unlimited vessels, and career progress',
+  'Live AIS tracking and personal AIS history',
+  'Passage logbook and tracks map',
   'Bridge watch log',
-  'MCA forms and document generation',
-  'Visa tracker',
-  'Certificate expiry',
-  'Advanced analytics',
-  'Multi-format exports',
+  'Certificates, proof of service, and sea-time requests',
+  'PDF and report exports',
+  'Crew records and online testimonials',
 ];
 
 export const CREW_FREE_PLAN = {
@@ -38,7 +38,7 @@ export const CREW_FREE_PLAN = {
   catalogKey: 'free',
   price: '£0.00',
   priceSuffix: '/ month',
-  description: 'Manual logging and online crew records. No AIS.',
+  description: 'Limited app for crew who are not covered by a vessel plan.',
   features: CREW_FREE_FEATURES,
   cta: 'Get started',
 } as const;
@@ -48,7 +48,7 @@ export const CREW_PAID_PLAN = {
   catalogKey: CREW_PAID_TIER,
   price: `£${CREW_PAID_MONTHLY_GBP.toFixed(2)}`,
   priceSuffix: '/ month',
-  description: 'All app features for crew without a paying vessel.',
+  description: 'The full crew app. Covered crew get the same app through their vessel plan.',
   features: CREW_PAID_FEATURES,
   cta: 'Get Started',
   highlighted: true,

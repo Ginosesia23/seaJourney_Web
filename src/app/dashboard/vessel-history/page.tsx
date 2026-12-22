@@ -783,22 +783,19 @@ export default function VesselHistoryPage() {
         }
       }
 
-      // Then, set the assignment's endDate to null to make it active (preserving original start date)
-      // This preserves the original start date from the assignment
-      await updateVesselAssignment(supabase, assignment.id, {
+      // A rejoin is a new stay. Keep the previous sea-time dates closed and
+      // start unapproved so the vessel has to approve the seat again.
+      await createVesselAssignment(supabase, {
+        userId: user.id,
+        vesselId: assignment.vesselId,
+        startDate: today,
         endDate: null,
+        position: assignment.position || null,
       });
 
-      // Update the user's active_vessel_id directly without triggering syncVesselAssignmentForActiveVessel
-      // We've already handled the assignment update manually, so we just need to update the profile
-      const { error: updateError } = await supabase
-        .from('users')
-        .update({ active_vessel_id: assignment.vesselId })
-        .eq('id', user.id);
-
-      if (updateError) {
-        throw updateError;
-      }
+      await updateUserProfile(supabase, user.id, {
+        activeVesselId: assignment.vesselId,
+      });
 
       // Refresh assignments to show the updated state
       const refreshedAssignments = await getVesselAssignments(supabase, user.id);
@@ -806,7 +803,7 @@ export default function VesselHistoryPage() {
 
       toast({
         title: 'Vessel Resumed',
-        description: `You have resumed your assignment on ${vesselMap.get(assignment.vesselId)?.name || 'this vessel'} starting from ${format(parse(assignment.startDate, 'yyyy-MM-dd', new Date()), 'MMMM d, yyyy')}.`,
+        description: `You have rejoined ${vesselMap.get(assignment.vesselId)?.name || 'this vessel'} from ${format(parse(today, 'yyyy-MM-dd', new Date()), 'MMMM d, yyyy')}. The vessel needs to approve your seat again before you are covered by their plan.`,
       });
     } catch (error: any) {
       console.error('[VESSEL HISTORY] Error resuming vessel:', error);

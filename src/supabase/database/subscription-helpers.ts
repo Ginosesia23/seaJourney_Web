@@ -336,8 +336,9 @@ export function crewVesselLimit(userProfile: any): number | null {
   return null;
 }
 
-/** Paying Stripe customer — exclude partner-code comps from MRR. */
+/** Paying Stripe customer — exclude partner-code comps and testing accounts from MRR. */
 export function countsTowardPaidMrr(userProfile: any): boolean {
+  if (isTestingAccount(userProfile)) return false;
   if (!hasActiveSubscription(userProfile)) return false;
   if (isVesselManagedFreeTier(userProfile)) return false;
   return !!getStripeSubscriptionId(userProfile);

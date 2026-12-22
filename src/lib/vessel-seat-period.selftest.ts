@@ -16,8 +16,8 @@ async function run() {
   const date = (d: string) => Date.parse(d + 'T10:30:00Z') / 1000;
   assert.equal(nextSeatAnniversary(date('2028-01-31'), date('2028-02-15')), date('2028-02-29'));
   assert.equal(nextSeatAnniversary(date('2028-01-31'), date('2028-02-29')), date('2028-03-31'));
-  assert.equal(vesselMonthlyTotalGbp('vessel_plus', 3), 104.96);
-  assert.equal(vesselMonthlyTotalGbp('vessel_standard', 3), 48.96);
+  assert.equal(vesselMonthlyTotalGbp('vessel_plus', 3), 94.96);
+  assert.equal(vesselMonthlyTotalGbp('vessel_standard', 3), 38.96);
   for (const tier of [
     'vessel_plus',
     'vessel_standard',
@@ -63,7 +63,13 @@ async function run() {
           return Response.json(
             [...new Set(ids)]
               .filter((id) => id !== 'm')
-              .map((crew_user_id) => ({ crew_user_id, status: 'approved' })),
+              .map((crew_user_id) => ({
+                crew_user_id,
+                status: 'approved',
+                reviewed_at: '2026-06-02T10:00:00.000Z',
+                updated_at: '2026-06-02T10:00:00.000Z',
+                created_at: '2026-06-01T10:00:00.000Z',
+              })),
           );
         }
         if (url.pathname.endsWith('users')) {
@@ -90,6 +96,7 @@ async function run() {
         return Response.json(
           ids.map((user_id) => ({
             user_id,
+            created_at: '2026-06-01T09:00:00.000Z',
             grandfather_crew_boost: included,
             seat_billing_approved: true,
           })),

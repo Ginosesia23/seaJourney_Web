@@ -49,7 +49,7 @@ import {
   catalogMonthlyPriceLabel,
   overlayCatalogAndStripePrice,
 } from '@/lib/subscription-tier-pricing';
-import { CREW_FREE_PLAN } from '@/lib/crew-plans';
+import { CREW_FREE_PLAN, CREW_PAID_PLAN } from '@/lib/crew-plans';
 import {
   VESSEL_PLANS_HEADLINE,
   VESSEL_PLAN_CARDS,
@@ -95,18 +95,8 @@ const planTemplates: Omit<Plan, 'priceId'>[] = [
     catalogKey: 'premium',
     price: catalogMonthlyPriceLabel('premium'),
     priceSuffix: '/ month',
-    description: 'All app features for crew without a paying vessel.',
-    features: [
-      'Everything in Crew Free',
-      'Personal AIS history and live tracking',
-      'Passage logbook',
-      'Bridge watch log',
-      'MCA forms and document generation',
-      'Visa tracker',
-      'Certificate expiry',
-      'Advanced analytics',
-      'Multi-format exports',
-    ],
+    description: CREW_PAID_PLAN.description,
+    features: [...CREW_PAID_PLAN.features],
     cta: 'Get Started',
     highlighted: true,
     icon: SeaJourneyPlusIcon,
@@ -380,11 +370,11 @@ export default function MembershipCTA() {
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true }}
                 transition={{ duration: 0.5, delay: index * 0.1 }}
-                className={isCurrent ? 'scale-105' : ''}
+                className={`h-full ${isCurrent ? 'scale-[1.01]' : ''}`}
               >
                 <Card
-                  className={`flex flex-col rounded-2xl border transition-all duration-300 ${
-                    isCurrent ? 'hover:scale-102' : 'hover:scale-105'
+                  className={`flex h-full flex-col rounded-2xl border transition-all duration-300 ${
+                    isCurrent ? 'hover:scale-[1.01]' : 'hover:scale-[1.02]'
                   } ${
                     isHighlighted
                       ? 'border-purple-500/50 ring-2 ring-purple-500/30 dark:border-purple-500/50 dark:ring-purple-500/30'
@@ -413,7 +403,7 @@ export default function MembershipCTA() {
                       : 'shadow-lg shadow-orange-600/20 dark:shadow-orange-500/25 hover:shadow-xl hover:shadow-orange-600/30 dark:hover:shadow-orange-500/40'
                   } backdrop-blur-sm dark:backdrop-blur-[20px]`}
                 >
-                  <CardHeader className="flex-grow pb-6">
+                  <CardHeader className="pb-4">
                     {(isCurrent || plan.comingSoon || (!showVesselPlans && isHighlighted)) && (
                       <div className="flex justify-between items-start mb-4">
                         {isCurrent && (
@@ -435,8 +425,8 @@ export default function MembershipCTA() {
                         )}
                       </div>
                     )}
-                    <div className="flex items-start justify-between gap-4 mb-5">
-                      <div className="flex min-w-0 items-center gap-4">
+                    <div className="flex items-start justify-between gap-3 mb-3">
+                      <div className="flex min-w-0 items-center gap-3">
                         <PlanCardLogo
                           icon={Icon}
                           tone={
@@ -446,13 +436,15 @@ export default function MembershipCTA() {
                                 ? 'plus'
                                 : 'standard'
                           }
+                          className="h-11 w-11 rounded-xl"
+                          iconClassName="h-6 w-6"
                         />
                         <div className="min-w-0">
-                          <CardTitle className="font-headline text-2xl leading-tight text-gray-900 dark:text-white">
+                          <CardTitle className="font-headline text-lg leading-tight text-gray-900 dark:text-white">
                             {plan.name}
                           </CardTitle>
                           {showVesselPlans ? (
-                            <p className="mt-1 text-sm text-gray-500 dark:text-slate-400">
+                            <p className="mt-0.5 text-xs text-gray-500 dark:text-slate-400">
                               {plan.color === 'purple' ? 'Full vessel suite' : 'Core vessel tools'}
                             </p>
                           ) : null}
@@ -460,40 +452,40 @@ export default function MembershipCTA() {
                       </div>
                       {plan.priceLine ? (
                         <div className="shrink-0 text-right">
-                          <p className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white">
+                          <p className="text-xl font-bold tracking-tight text-gray-900 dark:text-white">
                             {plan.price}
                           </p>
-                          <p className="text-sm font-semibold text-gray-600 dark:text-slate-400">
+                          <p className="text-xs font-medium text-gray-600 dark:text-slate-400">
                             {plan.priceSuffix}
                           </p>
                         </div>
                       ) : null}
                     </div>
                     {plan.priceLine ? (
-                      <p className="text-sm font-medium text-gray-600 dark:text-slate-300 mb-2">
+                      <p className="text-xs font-medium text-gray-600 dark:text-slate-300 mb-2">
                         {plan.priceLine}
                       </p>
                     ) : (
                       <div className="flex items-baseline gap-2 mb-2">
-                        <span className="text-5xl font-bold tracking-tight text-gray-900 dark:text-white">
+                        <span className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white">
                           {plan.price}
                         </span>
-                        <span className="text-base font-semibold text-gray-600 dark:text-slate-400">
+                        <span className="text-sm font-medium text-gray-600 dark:text-slate-400">
                           {plan.priceSuffix}
                         </span>
                       </div>
                     )}
                     {plan.trialLabel && plan.priceId && !plan.comingSoon && (
-                      <p className="text-sm font-medium text-emerald-600 dark:text-emerald-400 mb-1">
+                      <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400 mb-1">
                         {plan.trialLabel}
                       </p>
                     )}
-                    <CardDescription className="text-gray-600 dark:text-blue-100/80 text-base mt-4">
+                    <CardDescription className="text-gray-600 dark:text-blue-100/80 text-sm mt-2">
                       {plan.description}
                     </CardDescription>
                   </CardHeader>
-                  <CardContent className="border-t border-gray-200 dark:border-white/10 pt-5 pb-5">
-                    <ul className={`text-sm ${showVesselPlans ? 'space-y-2.5' : 'space-y-4'}`}>
+                  <CardContent className="flex-1 border-t border-gray-200 dark:border-white/10 pt-4 pb-4">
+                    <ul className="space-y-2 text-sm">
                       {plan.everythingInStandardPlus ? (
                         <li className="font-semibold text-gray-800 dark:text-white/95">
                           Everything in Standard, plus:
@@ -524,12 +516,12 @@ export default function MembershipCTA() {
                       <CrewFreeStoreLinks
                         className="w-full"
                         noteClassName="text-gray-500 dark:text-white/60"
-                        buttonClassName="h-12 border-gray-300 bg-gray-100 text-gray-900 hover:bg-gray-200 dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+                        buttonClassName="h-10 border-gray-300 bg-gray-100 text-gray-900 hover:bg-gray-200 dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
                       />
                     ) : isCurrent ? (
                     <Button
                       asChild
-                        className="w-full rounded-xl text-base font-semibold h-12 bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-700 text-white border-0 shadow-lg"
+                        className="w-full rounded-xl text-sm font-semibold h-10 bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-700 text-white border-0 shadow-lg"
                       >
                         <Link
                           href="/dashboard"
@@ -542,7 +534,7 @@ export default function MembershipCTA() {
                     ) : plan.comingSoon ? (
                       <Button
                         disabled
-                        className="w-full rounded-xl text-base font-semibold h-12 bg-gray-100 dark:bg-white/5 text-gray-400 dark:text-white/50 border border-gray-300 dark:border-white/10 cursor-not-allowed"
+                        className="w-full rounded-xl text-sm font-semibold h-10 bg-gray-100 dark:bg-white/5 text-gray-400 dark:text-white/50 border border-gray-300 dark:border-white/10 cursor-not-allowed"
                       >
                         <div className="flex items-center justify-center gap-2">
                           Available Later{' '}
@@ -556,7 +548,7 @@ export default function MembershipCTA() {
                           (plan.catalogKey !== 'free' && !plan.priceId) ||
                           purchasingPlan === plan.name
                         }
-                      className={`w-full rounded-xl text-base font-semibold h-12 ${
+                      className={`w-full rounded-xl text-sm font-semibold h-10 ${
                         isHighlighted
                             ? 'bg-gradient-to-r from-purple-600 to-purple-500 hover:from-purple-700 hover:to-purple-600 text-white border-0 shadow-lg shadow-purple-500/30 disabled:opacity-50'
                             : 'bg-gray-100 hover:bg-gray-200 dark:bg-white/10 dark:hover:bg-white/20 text-gray-900 dark:text-white border border-gray-300 dark:border-white/20 disabled:opacity-50'

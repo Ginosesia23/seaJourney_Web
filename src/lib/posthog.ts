@@ -15,6 +15,14 @@ type HogQLQueryResponse = {
 
 export type PostHogRange = '7d' | '30d' | '90d';
 
+/** How testing/QA accounts (`users.is_testing`) appear in admin PostHog analytics. */
+export type PostHogTestingFilter = 'hide' | 'all' | 'only';
+
+export type PostHogTestingAccounts = {
+  userIds: string[];
+  emails: string[];
+};
+
 export type MatchedSeaJourneyUser = {
   id: string;
   name: string;
@@ -130,6 +138,9 @@ export type PostHogAnalytics = {
   range: PostHogRange;
   days: number;
   generatedAt: string;
+  testingFilter: PostHogTestingFilter;
+  /** SeaJourney accounts marked `is_testing` that were considered for this report. */
+  testingAccountCount: number;
   totals: {
     uniqueUsers: number;
     uniqueUsersPrev: number;
@@ -296,7 +307,62 @@ const PROD_TRAFFIC = `AND NOT (
   OR startsWith(coalesce(toString(properties.$host), ''), '0.0.0.0')
 )`;
 
-function totalsSql(days: number, offsetDays: number): string {
+function hogqlQuote(value: string): string {
+  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
+}
+
+function hogqlInList(values: string[]): string {
+  return values.map(hogqlQuote).join(', ');
+}
+
+export function parsePostHogTestingFilter(value: string | null | undefined): PostHogTestingFilter {
+  if (value === 'all' || value === 'only') return value;
+  return 'hide';
+}
+
+/**
+ * Traffic filter for admin PostHog queries.
+ * Always drops localhost hosts. Optionally keeps only real customers by
+ * excluding (or isolating) SeaJourney accounts marked `users.is_testing`.
+ */
+export function buildPostHogTrafficFilter(
+  testingFilter: PostHogTestingFilter,
+  testingAccounts: PostHogTestingAccounts,
+): string {
+  if (testingFilter === 'all') return PROD_TRAFFIC;
+
+  const ids = [...new Set(testingAccounts.userIds.map((id) => id.trim()).filter(Boolean))];
+  const emails = [
+    ...new Set(
+      testingAccounts.emails
+        .map((email) => email.trim().toLowerCase())
+        .filter((email) => email.includes('@')),
+    ),
+  ];
+
+  const parts: string[] = ['toBool(person.properties.is_testing) = true'];
+  if (ids.length > 0) {
+    const list = hogqlInList(ids);
+    parts.push(`toString(person.properties.seaJourney_user_id) IN (${list})`);
+    parts.push(`toString(distinct_id) IN (${list})`);
+  }
+  if (emails.length > 0) {
+    parts.push(`lower(toString(person.properties.email)) IN (${hogqlInList(emails)})`);
+  }
+
+  // No testing accounts on file — still drop anyone tagged is_testing on the person profile.
+  if (ids.length === 0 && emails.length === 0 && testingFilter === 'hide') {
+    return `${PROD_TRAFFIC} AND NOT (toBool(person.properties.is_testing) = true)`;
+  }
+
+  const testingMatch = `(${parts.join(' OR ')})`;
+  if (testingFilter === 'only') {
+    return `${PROD_TRAFFIC} AND ${testingMatch}`;
+  }
+  return `${PROD_TRAFFIC} AND NOT ${testingMatch}`;
+}
+
+function totalsSql(days: number, offsetDays: number, trafficFilter: string): string {
   const start = days + offsetDays;
   const end = offsetDays;
   const endClause =
@@ -311,17 +377,29 @@ function totalsSql(days: number, offsetDays: number): string {
       uniq(properties.$session_id) AS sessions,
       countIf(event = '$exception') AS exceptions
     FROM events
-    WHERE timestamp >= now() - interval ${start} day ${PROD_TRAFFIC}
+    WHERE timestamp >= now() - interval ${start} day ${trafficFilter}
       ${endClause}
   `;
 }
 
-export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHogAnalytics> {
+export async function fetchPostHogAnalytics(
+  range: PostHogRange,
+  opts?: {
+    testingFilter?: PostHogTestingFilter;
+    testingAccounts?: PostHogTestingAccounts;
+  },
+): Promise<PostHogAnalytics> {
   if (!isConfigured()) {
     throw new Error(getPostHogConfigError() || 'PostHog is not configured');
   }
 
   const days = rangeDays(range);
+  const testingFilter = opts?.testingFilter ?? 'hide';
+  const testingAccounts = opts?.testingAccounts ?? { userIds: [], emails: [] };
+  const testingAccountCount = new Set(
+    testingAccounts.userIds.map((id) => id.trim()).filter(Boolean),
+  ).size;
+  const trafficFilter = buildPostHogTrafficFilter(testingFilter, testingAccounts);
 
   const [
     current,
@@ -351,8 +429,8 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
     platformRows,
     productRecentRows,
   ] = await Promise.all([
-    runHogQL(totalsSql(days, 0), `seajourney-admin-totals-${days}`),
-    runHogQL(totalsSql(days, days), `seajourney-admin-totals-prev-${days}`),
+    runHogQL(totalsSql(days, 0, trafficFilter), `seajourney-admin-totals-${days}`),
+    runHogQL(totalsSql(days, days, trafficFilter), `seajourney-admin-totals-prev-${days}`),
     runHogQL(
       `
         SELECT
@@ -363,7 +441,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           uniq(properties.$session_id) AS sessions,
           countIf(event = '$exception') AS exceptions
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
         GROUP BY day
         ORDER BY day ASC
       `,
@@ -376,7 +454,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           count() AS events,
           uniq(person_id) AS users
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
         GROUP BY hour
         ORDER BY hour ASC
       `,
@@ -390,7 +468,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           uniq(person_id) AS users
         FROM events
         WHERE event = '$pageview'
-          AND timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+          AND timestamp >= now() - interval ${days} day ${trafficFilter}
         GROUP BY path
         ORDER BY views DESC
         LIMIT 20
@@ -405,7 +483,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           uniq(person_id) AS users
         FROM events
         WHERE event = '$pageview'
-          AND timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+          AND timestamp >= now() - interval ${days} day ${trafficFilter}
           AND startsWith(coalesce(properties.$pathname, ''), '/dashboard')
         GROUP BY path
         ORDER BY views DESC
@@ -420,7 +498,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           count() AS count,
           uniq(person_id) AS users
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
         GROUP BY event
         ORDER BY count DESC
         LIMIT 25
@@ -434,7 +512,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           count() AS count,
           uniq(person_id) AS users
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
           AND event NOT LIKE '$%'
         GROUP BY event
         ORDER BY count DESC
@@ -449,7 +527,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           uniq(person_id) AS users,
           count() AS events
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
         GROUP BY device
         ORDER BY users DESC
       `,
@@ -462,7 +540,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           uniq(person_id) AS users,
           count() AS events
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
         GROUP BY browser
         ORDER BY users DESC
         LIMIT 12
@@ -476,7 +554,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           uniq(person_id) AS users,
           count() AS events
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
         GROUP BY os
         ORDER BY users DESC
         LIMIT 12
@@ -494,7 +572,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           uniq(person_id) AS users,
           count() AS events
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
           AND event = '$pageview'
         GROUP BY referrer
         ORDER BY users DESC
@@ -509,7 +587,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           uniq(person_id) AS users,
           count() AS events
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
         GROUP BY role
         ORDER BY users DESC
         LIMIT 12
@@ -540,7 +618,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           toString(properties.$device_type) AS device,
           toString(properties.$os) AS os
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
           AND event != '$pageleave'
         ORDER BY timestamp DESC
         LIMIT 100
@@ -561,7 +639,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           min(timestamp) AS first_seen,
           max(timestamp) AS last_seen
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
         GROUP BY person_id
         ORDER BY anonymous ASC, last_seen DESC
         LIMIT 80
@@ -589,7 +667,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           toString(properties.$exception_fingerprint) AS issue_id
         FROM events
         WHERE event = '$exception'
-          AND timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+          AND timestamp >= now() - interval ${days} day ${trafficFilter}
         ORDER BY timestamp DESC
         LIMIT 60
       `,
@@ -608,7 +686,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           max(timestamp) AS last_seen
         FROM events
         WHERE event = '$exception'
-          AND timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+          AND timestamp >= now() - interval ${days} day ${trafficFilter}
         GROUP BY exception_type, exception_message
         ORDER BY occurrences DESC
         LIMIT 25
@@ -623,7 +701,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           uniq(person_id) AS users,
           count() AS events
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
           AND isNotNull(properties.$geoip_country_code)
         GROUP BY country_code, country
         ORDER BY users DESC
@@ -642,7 +720,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           uniq(person_id) AS users,
           count() AS events
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
           AND isNotNull(properties.$geoip_latitude)
           AND isNotNull(properties.$geoip_longitude)
         GROUP BY lat, lng
@@ -664,7 +742,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           count() AS events,
           max(timestamp) AS last_seen
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
           AND isNotNull(properties.$geoip_latitude)
           AND isNotNull(properties.$geoip_longitude)
         GROUP BY distinct_id
@@ -682,7 +760,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           countIf(timestamp < now() - interval ${days} day) AS count_prev,
           uniqIf(person_id, timestamp < now() - interval ${days} day) AS users_prev
         FROM events
-        WHERE timestamp >= now() - interval ${days * 2} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days * 2} day ${trafficFilter}
           AND event IN (${productEventSqlList()})
         GROUP BY event
       `,
@@ -710,7 +788,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           count() AS count,
           uniq(person_id) AS users
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
           AND event IN (${productEventSqlList()})
         GROUP BY event, detail
         ORDER BY count DESC
@@ -730,7 +808,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           count() AS views,
           uniq(person_id) AS users
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
           AND event = 'page_opened'
         GROUP BY screen
         ORDER BY views DESC
@@ -748,7 +826,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           countIf(event IN (${eventsForArea('money').map((e) => `'${e}'`).join(', ')})) AS money,
           countIf(event IN (${eventsForArea('support').map((e) => `'${e}'`).join(', ')})) AS support
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
           AND event IN (${productEventSqlList()})
         GROUP BY day
         ORDER BY day ASC
@@ -762,7 +840,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           uniq(person_id) AS users,
           count() AS events
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
         GROUP BY platform
         ORDER BY users DESC
         LIMIT 8
@@ -793,7 +871,7 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
           toString(properties.$device_type) AS device,
           toString(properties.$os) AS os
         FROM events
-        WHERE timestamp >= now() - interval ${days} day ${PROD_TRAFFIC}
+        WHERE timestamp >= now() - interval ${days} day ${trafficFilter}
           AND event IN (${productEventSqlList()})
         ORDER BY timestamp DESC
         LIMIT 80
@@ -876,6 +954,8 @@ export async function fetchPostHogAnalytics(range: PostHogRange): Promise<PostHo
     range,
     days,
     generatedAt: new Date().toISOString(),
+    testingFilter,
+    testingAccountCount,
     totals: {
       uniqueUsers,
       uniqueUsersPrev: toNumber(prev.unique_users),

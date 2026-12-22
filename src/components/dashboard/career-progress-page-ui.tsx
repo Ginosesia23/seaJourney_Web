@@ -63,7 +63,7 @@ export function CareerProgressStatTiles({
           className="overflow-hidden rounded-md border border-border bg-background"
         >
           <div className="border-b border-border bg-muted/40 px-3 py-2">
-            <span className="text-[11px] font-medium text-muted-foreground">
+            <span className="text-sm font-medium text-muted-foreground">
               {item.label}
             </span>
           </div>
@@ -82,7 +82,7 @@ export function CareerProgressStatTiles({
               {item.value}
             </div>
             {item.hint ? (
-              <p className="mt-1 text-[11px] text-muted-foreground">{item.hint}</p>
+              <p className="mt-1 text-sm leading-snug text-muted-foreground">{item.hint}</p>
             ) : null}
           </div>
         </div>

@@ -13,6 +13,7 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { canonicalizeVesselTier } from '@/supabase/database/subscription-helpers';
 import { isVesselPlusTier } from '@/lib/vessel-plans';
 import { shouldIncludePlusPremiumOnNewAssignment } from '@/lib/vessel-seats';
+import { coverageApprovalCoversStay } from '@/lib/vessel-stay-approval';
 
 export async function getVesselManagerSubscriptionTier(
   vesselId: string,
@@ -84,7 +85,7 @@ export async function resolvePlusPremiumBoostForUser(
 ): Promise<'premium' | null> {
   const { data: rows } = await supabaseAdmin
     .from('vessel_assignments')
-    .select('vessel_id, plus_premium_included, grandfather_crew_boost, seat_billing_approved')
+    .select('vessel_id, plus_premium_included, grandfather_crew_boost, seat_billing_approved, created_at')
     .eq('user_id', userId)
     .is('end_date', null);
 
@@ -92,23 +93,36 @@ export async function resolvePlusPremiumBoostForUser(
   const { data: coverageRows } = vesselIds.length
     ? await supabaseAdmin
         .from('vessel_plan_coverage_requests')
-        .select('vessel_id, status')
+        .select('vessel_id, status, reviewed_at, updated_at, created_at')
         .eq('crew_user_id', userId)
         .eq('status', 'approved')
         .in('vessel_id', vesselIds)
-    : { data: [] as Array<{ vessel_id: string; status: string }> };
-  const approvedCoverage = new Set(
-    (coverageRows || []).map((row) => row.vessel_id as string),
+    : { data: [] as Array<{
+        vessel_id: string;
+        status: string;
+        reviewed_at: string | null;
+        updated_at: string | null;
+        created_at: string | null;
+      }> };
+  const coverageByVessel = new Map(
+    (coverageRows || []).map((row) => [row.vessel_id as string, row]),
   );
 
   for (const row of rows || []) {
     if (row.grandfather_crew_boost) return 'premium';
     const plus = await vesselManagerIsPlus(row.vessel_id as string);
     if (!plus) continue;
+    const coverage = coverageByVessel.get(row.vessel_id as string);
     if (
       row.plus_premium_included ||
       row.seat_billing_approved ||
-      approvedCoverage.has(row.vessel_id as string)
+      coverageApprovalCoversStay({
+        status: coverage?.status,
+        reviewedAt: coverage?.reviewed_at,
+        updatedAt: coverage?.updated_at,
+        createdAt: coverage?.created_at,
+        stayCreatedAt: (row.created_at as string | null) ?? null,
+      })
     ) {
       return 'premium';
     }

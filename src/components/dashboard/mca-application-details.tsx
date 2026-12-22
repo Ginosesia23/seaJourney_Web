@@ -267,16 +267,16 @@ function FactColumn({
 }) {
   return (
     <div className="min-w-0">
-      <h4 className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+      <h4 className="text-sm font-medium text-foreground">
         {title}
       </h4>
       {rows.length === 0 ? (
-        <p className="mt-1.5 text-xs text-muted-foreground">{emptyLabel || '—'}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{emptyLabel || '—'}</p>
       ) : (
-        <dl className="mt-1.5 space-y-1.5">
+        <dl className="mt-2 space-y-2.5">
           {rows.map((row) => (
             <div key={row.label} className="min-w-0">
-              <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">{row.label}</dt>
+              <dt className="text-sm text-muted-foreground">{row.label}</dt>
               <dd className="truncate text-sm font-medium leading-snug text-foreground">{row.value}</dd>
             </div>
           ))}
@@ -938,11 +938,7 @@ export function MCAApplicationDetailsCard(props?: MCAApplicationDetailsCardProps
                   className="group flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring -mx-1 px-1 py-0.5"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.22em] text-primary">
-                      <FileCheck className="h-3.5 w-3.5 shrink-0" />
-                      Documents
-                    </div>
-                    <h3 className="mt-0.5 text-sm font-semibold tracking-tight">Official details</h3>
+                    <h3 className="text-base font-medium tracking-tight">Official details</h3>
                     {!detailsOpen && (
                       <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
                         {complete
@@ -1007,13 +1003,13 @@ export function MCAApplicationDetailsCard(props?: MCAApplicationDetailsCardProps
                   <FactColumn title="Personal" rows={summary.personal} emptyLabel="Nothing set" />
                   <FactColumn title="Contact" rows={summary.contact} emptyLabel="Nothing set" />
                   <div className="min-w-0">
-                    <h4 className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+                    <h4 className="text-sm font-medium text-foreground">
                       Address
                     </h4>
                     {summary.addressLines.length === 0 ? (
-                      <p className="mt-1.5 text-xs text-muted-foreground">Nothing set</p>
+                      <p className="mt-2 text-sm text-muted-foreground">Nothing set</p>
                     ) : (
-                      <p className="mt-1.5 text-sm font-medium leading-snug text-foreground">
+                      <p className="mt-2 text-sm font-medium leading-snug text-foreground">
                         {summary.addressLines.map((line, i) => (
                           <span key={`${line}-${i}`} className="block">
                             {line}

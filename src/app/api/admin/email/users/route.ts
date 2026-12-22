@@ -9,6 +9,7 @@ type UserRow = {
   first_name: string | null;
   last_name: string | null;
   role: string | null;
+  subscription_tier: string | null;
 };
 
 /**
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
   }
 
   const pattern = `%${q}%`;
-  const select = 'id, email, first_name, last_name, role';
+  const select = 'id, email, first_name, last_name, role, subscription_tier';
 
   const [byEmail, byFirst, byLast] = await Promise.all([
     supabaseAdmin.from('users').select(select).ilike('email', pattern).limit(20),
@@ -59,6 +60,7 @@ export async function GET(req: NextRequest) {
         u.email ||
         'User',
       role: u.role,
+      subscriptionTier: u.subscription_tier,
     }))
     .sort((a, b) => a.email.localeCompare(b.email))
     .slice(0, 30);

@@ -71,6 +71,7 @@ import {
 } from '@/lib/custom-document';
 import { requestCaptainSignoff, notifyLinkedCaptain } from '@/lib/testimonial-signoff';
 import { cn } from '@/lib/utils';
+import { vesselHasCrewDataAccess } from '@/lib/crew-join-approval';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { CustomTemplatesTab } from '@/components/document-scanner/custom-templates-tab';
@@ -473,6 +474,25 @@ export default function DocumentsGeneratorPage() {
     }
     let cancelled = false;
     (async () => {
+      const assignmentActive = !selectedCrew?.assignment?.endDate;
+      let joinApproved = false;
+      if (assignmentActive && currentUserProfile.role === 'vessel') {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData.session?.access_token;
+        if (token) {
+          const seatsRes = await fetch(
+            `/api/vessel-seats?vesselId=${encodeURIComponent(activeVesselId)}`,
+            { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' },
+          );
+          const seatsBody = await seatsRes.json().catch(() => ({}));
+          if (seatsRes.ok && Array.isArray(seatsBody.seats)) {
+            joinApproved = seatsBody.seats.some(
+              (seat: { userId?: string; billable?: boolean }) =>
+                seat.userId === selectedCrewId && seat.billable,
+            );
+          }
+        }
+      }
       const { data } = await supabase
         .from('vessel_sea_time_access_requests')
         .select('status')
@@ -481,12 +501,17 @@ export default function DocumentsGeneratorPage() {
         .eq('vessel_id', activeVesselId)
         .eq('status', 'approved')
         .maybeSingle();
-      if (!cancelled) setAccessRequestStatus(data?.status ?? null);
+      const allowed = vesselHasCrewDataAccess({
+        assignmentActive,
+        joinApproved,
+        accessRequestApproved: data?.status === 'approved',
+      });
+      if (!cancelled) setAccessRequestStatus(allowed ? 'approved' : data?.status ?? null);
     })();
     return () => {
       cancelled = true;
     };
-  }, [supabase, selectedCrewId, currentUserProfile?.id, activeVesselId, user?.id]);
+  }, [supabase, selectedCrewId, selectedCrew?.assignment?.endDate, currentUserProfile?.id, currentUserProfile?.role, activeVesselId, user?.id]);
 
   // Fetch manual leave periods for selected crew
   useEffect(() => {
@@ -2749,7 +2774,7 @@ export default function DocumentsGeneratorPage() {
               <div className="space-y-2">
                 <Label className="text-sm font-medium">Quick select: periods between leave</Label>
                 <p className="text-xs text-muted-foreground">
-                  Presets use this crew member&apos;s leave data (manual and, when access is approved, from their logs).
+                  Presets use this crew member&apos;s leave data (manual and, when this stay is approved, from their logs).
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {availablePeriodsBetweenLeave.map((period, index) => (
