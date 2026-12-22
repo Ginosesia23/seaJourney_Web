@@ -210,6 +210,27 @@ const categories = [
 ];
 
 export default function ForVesselsPage() {
+  const [stripePrices, setStripePrices] = useState<StripeProduct[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    getStripeProducts(true, { includeSeats: true })
+      .then((prices) => {
+        if (!cancelled) setStripePrices(prices);
+      })
+      .catch((error: unknown) => {
+        console.error(
+          '[FOR VESSELS] Failed to load vessel Stripe prices:',
+          error instanceof Error ? error.message : error,
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const plans = vesselPlansFromCatalog(stripePrices);
+
   return (
     <FeatureDirectory categories={categories} vessel>
       <section
@@ -217,68 +238,74 @@ export default function ForVesselsPage() {
         className="mt-14 scroll-mt-24 border-t border-[color:var(--wk-line)] pt-10"
       >
         <h2 className="mb-6 text-3xl font-bold tracking-tight">Compare vessel plans</h2>
-        <div className="grid gap-5 lg:grid-cols-2">
-          {PLANS.map((plan) => (
+        <div className="grid items-stretch gap-5 lg:grid-cols-2">
+          {plans.map((plan) => (
             <div
               key={plan.slug}
-              className="flex h-full flex-col rounded-2xl p-5"
-              style={{
-                backgroundColor: 'var(--wk-card)',
-                border: '1px solid var(--wk-line)',
-                boxShadow: 'var(--wk-shadow-md)',
-              }}
+              className={
+                plan.isPlus
+                  ? 'flex h-full flex-col rounded-2xl border border-purple-500/50 bg-[var(--wk-plan-plus)] shadow-lg shadow-purple-500/15 ring-2 ring-purple-500/30'
+                  : 'flex h-full flex-col rounded-2xl border border-blue-500/30 bg-[var(--wk-plan-base)] shadow-lg shadow-blue-500/10 ring-1 ring-blue-500/20'
+              }
             >
-              <div className="mb-3 flex items-start justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-3">
-                  <PlanCardLogo
-                    icon={plan.isPlus ? SeaJourneyPlusIcon : SeaJourneyStandardIcon}
-                    tone={plan.isPlus ? 'plus' : 'standard'}
-                    className="h-11 w-11 rounded-xl"
-                    iconClassName="h-6 w-6"
-                  />
-                  <div className="min-w-0">
-                    <h3
-                      className="text-lg font-semibold leading-tight"
+              <div className="p-5">
+                <div className="mb-3 flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <PlanCardLogo
+                      icon={plan.isPlus ? SeaJourneyPlusIcon : SeaJourneyStandardIcon}
+                      tone={plan.isPlus ? 'plus' : 'standard'}
+                      className="h-11 w-11 rounded-xl"
+                      iconClassName="h-6 w-6"
+                    />
+                    <div className="min-w-0">
+                      <h3
+                        className="text-lg font-semibold leading-tight"
+                        style={{ color: 'var(--wk-text)' }}
+                      >
+                        {plan.name}
+                      </h3>
+                      <p className="mt-0.5 text-xs" style={{ color: 'var(--wk-text-muted)' }}>
+                        {plan.isPlus ? 'Full vessel suite' : 'Core vessel tools'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p
+                      className="text-xl font-bold tracking-tight"
                       style={{ color: 'var(--wk-text)' }}
                     >
-                      {plan.name}
-                    </h3>
-                    <p className="mt-0.5 text-xs" style={{ color: 'var(--wk-text-muted)' }}>
-                      {plan.isPlus ? 'Full vessel suite' : 'Core vessel tools'}
+                      {plan.price}
+                    </p>
+                    <p className="text-xs font-medium" style={{ color: 'var(--wk-text-muted)' }}>
+                      {plan.priceSuffix}
                     </p>
                   </div>
                 </div>
-                <div className="shrink-0 text-right">
-                  <p
-                    className="text-xl font-bold tracking-tight"
-                    style={{ color: 'var(--wk-text)' }}
-                  >
-                    {plan.price}
-                  </p>
-                  <p className="text-xs font-medium" style={{ color: 'var(--wk-text-muted)' }}>
-                    {plan.priceSuffix}
-                  </p>
-                </div>
+                <p
+                  className="text-xs font-medium leading-snug"
+                  style={{ color: 'var(--wk-text-soft)' }}
+                >
+                  {plan.priceLine}
+                </p>
+                <p className="mt-2 text-sm leading-snug" style={{ color: 'var(--wk-text-soft)' }}>
+                  {plan.summary}
+                </p>
               </div>
-              <p
-                className="text-xs font-medium leading-snug"
-                style={{ color: 'var(--wk-text-muted)' }}
-              >
-                {plan.priceLine}
-              </p>
-              <p className="mt-2 text-sm leading-snug" style={{ color: 'var(--wk-text-soft)' }}>
-                {plan.summary}
-              </p>
-              <ul className="mt-4 flex-1 space-y-2 border-t border-[color:var(--wk-line)] pt-4">
-                {plan.highlights.map((item) => (
+              <ul className="flex-1 space-y-2 border-t border-[color:var(--wk-line)] px-5 py-4 text-sm">
+                {plan.everythingInStandardPlus ? (
+                  <li className="text-sm font-semibold" style={{ color: 'var(--wk-text)' }}>
+                    Everything in Standard, plus:
+                  </li>
+                ) : null}
+                {plan.features.map((item) => (
                   <li
                     key={item}
                     className="flex items-start gap-2 text-sm leading-snug"
-                    style={{ color: 'var(--wk-text-soft)' }}
+                    style={{ color: 'var(--wk-text)' }}
                   >
                     <Check
                       className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                      style={{ color: 'var(--wk-good)' }}
+                      style={{ color: plan.isPlus ? '#8b5cf6' : '#0ea5e9' }}
                     />
                     {item}
                   </li>
